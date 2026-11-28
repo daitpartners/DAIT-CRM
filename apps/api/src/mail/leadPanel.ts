@@ -114,11 +114,19 @@ export async function leadPanel(db: Db, user: AuthUser, leadId: number, message:
 }
 
 /**
- * The person in the open email, first hit wins: the sender, then the first of To then Cc, when a saved contact of the
- * lead's company (business email, any case; the active one first); else the first participant at the company's own
- * domain (`site`: never free mail, shared hosts or our own domains), sender first, named from the message when the
- * sender and it has a name, else by its address. Team addresses (`teamSenders`) never count. Only the lead's main contact borrows the lead's phone (`main`).
- * Null when nobody from the company is in the email.
+ * The address of the person in an email (lead panel person rule): the sender, then the first of To, then the first of
+ * Cc (each normalised: trimmed, lower case) for which `isCompanyPerson` holds; null when none does.
+ */
+export function personAddress(m: { from: string; to: string[]; cc: string[] }, isCompanyPerson: (a: string) => boolean): string | null {
+  return [m.from, ...m.to, ...m.cc].map(normaliseAddress).find((a) => a !== '' && isCompanyPerson(a)) ?? null;
+}
+
+/**
+ * The person in the open email, first hit wins (personAddress): the sender, then the first of To then Cc, when a saved
+ * contact of the lead's company (business email, any case; the active one first); else the first participant at the
+ * company's own domain (`site`: never free mail, shared hosts or our own domains), sender first, named from the message
+ * when the sender and it has a name, else by its address. Team addresses (`teamSenders`) never count. Only the lead's
+ * main contact borrows the lead's phone (`main`). Null when nobody from the company is in the email.
  */
 async function personInEmail(
   db: Db, m: PanelMessage,
@@ -132,15 +140,16 @@ async function personInEmail(
     select: { id: true, firstName: true, lastName: true, designation: true, businessEmail: true, phone: true, mobile: true },
     orderBy: [{ isActive: 'desc' }, { id: 'asc' }],
   });
-  for (const address of order) {
-    const c = saved.find((s) => normaliseAddress(s.businessEmail) === address);
-    if (!c) continue;
+  const message = { from, to: m.to, cc: m.cc };
+  const savedAt = personAddress(message, (a) => !o.team.has(a) && saved.some((s) => normaliseAddress(s.businessEmail) === a));
+  const c = savedAt ? saved.find((s) => normaliseAddress(s.businessEmail) === savedAt) : undefined;
+  if (c) {
     if (c.id === o.mainContactId && o.main) return o.main;
     return {
       name: `${c.firstName} ${c.lastName}`.trim(), role: c.designation, email: c.businessEmail, phone: c.phone || c.mobile || null,
     };
   }
-  const atSite = o.site ? order.find((a) => domainOf(a) === o.site) : undefined;
+  const atSite = o.site ? personAddress(message, (a) => !o.team.has(a) && domainOf(a) === o.site) : null;
   if (!atSite) return null;
   return { name: (atSite === from && m.fromName?.trim()) || atSite, role: null, email: atSite, phone: null };
 }

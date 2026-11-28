@@ -2,7 +2,10 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { CLOSED_STATUSES, domainOf, isFreeMail } from '@dait-crm/shared';
 import type { AuthUser } from '../plugins/auth.js';
 import { activeUser, leadWhere } from '../leads/visibility.js';
+import { leadOfPerson } from '../leads/person.js';
 import { isExcludedDomain, isOwnDomain, normaliseAddress } from './leadMail.js';
+import { personAddress } from './leadPanel.js';
+import { teamSenders } from './leadTimeline.js';
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
@@ -51,7 +54,8 @@ async function leadsAtDomain(db: Db, domain: string): Promise<number[]> {
 /**
  * Links for a synced or composed message (web-mail release 1: lead visibility is ignored, `user` only scopes the
  * conversation lookup), first hit wins:
- * 1. the user's own linked conversation, as stored (its lead kept even if since moved to someone else);
+ * 1. the user's own linked conversation, as stored (its lead kept even if since moved to someone else), unless the
+ *    person in `message` (personLink) has their own lead at the stored company: then that lead, person and company;
  * 2. a lead's own address → that lead, its company and contact;
  * 3. a contact's address → the contact, its company, and the contact's lead, else the company's;
  * 4. a domain (not free mail, shared host, our own or the mailbox's): the company with that domain and its lead; else a
@@ -61,19 +65,23 @@ async function leadsAtDomain(db: Db, domain: string): Promise<number[]> {
  * an address at our own or the mailbox's domain never links.
  */
 export async function matchMail(
-  db: Db, user: AuthUser, m: { threadId: string | null; counterparts: string[]; ownAddress: string },
+  db: Db, user: AuthUser,
+  m: { threadId: string | null; counterparts: string[]; ownAddress: string; message?: { from: string; to: string[]; cc: string[] } },
 ): Promise<MailLinks> {
+  const ownDomain = domainOf(m.ownAddress);
+  const ownDomains = ownDomain ? [ownDomain] : [];
   if (m.threadId) {
     const linked = await db.emailMessage.findFirst({
       where: { userId: user.id, threadId: m.threadId, OR: [{ leadId: { not: null } }, { companyId: { not: null } }] },
       select: { leadId: true, contactId: true, companyId: true },
       orderBy: { occurredAt: 'desc' },
     });
-    if (linked) return linked;
+    if (linked) {
+      const own = m.message && linked.companyId !== null ? await personLink(db, linked.companyId, m.message, ownDomains) : null;
+      return own ?? linked;
+    }
   }
 
-  const ownDomain = domainOf(m.ownAddress);
-  const ownDomains = ownDomain ? [ownDomain] : [];
   // An address at our own or the mailbox's domain (a test lead with a colleague's address) never links (as in
   // leadMail, F18).
   const addresses = [...new Set(m.counterparts.map(normaliseAddress).filter(Boolean))].filter((a) => {
@@ -129,6 +137,39 @@ export async function matchMail(
     }
   }
   return companyOnly !== null ? { ...NONE, companyId: companyOnly } : NONE;
+}
+
+/**
+ * One lead per person (28 Nov 2026): the person in the message by the lead panel rule (personAddress: sender, then To,
+ * then Cc, among the saved contacts of `companyId`, the active one first; team addresses and our own or the mailbox's
+ * domain never count) when they have their own lead at that company: that lead, person and company. Else null.
+ */
+async function personLink(
+  db: Db, companyId: number, message: { from: string; to: string[]; cc: string[] }, ownDomains: string[],
+): Promise<MailLinks | null> {
+  const addresses = [...new Set([message.from, ...message.to, ...message.cc].map(normaliseAddress).filter(Boolean))];
+  if (addresses.length === 0) return null;
+  const [team, saved] = await Promise.all([
+    teamSenders(db),
+    db.contact.findMany({
+      where: { companyId, businessEmail: { in: addresses, mode: 'insensitive' } },
+      select: { id: true, businessEmail: true },
+      orderBy: [{ isActive: 'desc' }, { id: 'asc' }],
+    }),
+  ]);
+  const contactAt = new Map<string, number>();
+  for (const s of saved) {
+    const address = normaliseAddress(s.businessEmail);
+    if (!contactAt.has(address)) contactAt.set(address, s.id);
+  }
+  const address = personAddress(message, (a) => {
+    const domain = domainOf(a);
+    return !team.has(a) && !(domain && isOwnDomain(domain, ownDomains)) && contactAt.has(a);
+  });
+  if (address === null) return null;
+  const contactId = contactAt.get(address)!;
+  const lead = await leadOfPerson(db, contactId);
+  return lead && lead.companyId === companyId ? { leadId: lead.id, contactId, companyId } : null;
 }
 
 /** The most recent open lead the user can see among `where`, their own first (3C calendar rule). */

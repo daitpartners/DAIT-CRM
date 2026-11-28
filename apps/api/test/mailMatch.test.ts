@@ -183,3 +183,90 @@ describe('matching synced mail to CRM records (web-mail release 1: lead visibili
       .toEqual({ leadId: null, contactId: null, companyId: null });
   });
 });
+
+describe('one lead per person: mail goes to the lead of the person in it (28 Nov 2026)', () => {
+  /** A company with its main lead LD-1407 (no person) and the thread conv-p stored on it. */
+  async function storedOnCompanyLead(user: { id: number }) {
+    const company = await makeCompany({ website: 'https://acme.com' });
+    const companyLead = await makeLead({ companyId: company.id, assignedToId: user.id });
+    await prisma.emailMessage.create({
+      data: { userId: user.id, folder: 'sent', status: 'sent', fromAddress: own, subject: 's', threadId: 'conv-p', leadId: companyLead.id, companyId: company.id },
+    });
+    return { company, companyLead };
+  }
+
+  async function personWithLead(companyId: number, email: string) {
+    const contact = await makeContact({ companyId, businessEmail: email });
+    const lead = await makeLead({ companyId, contactId: contact.id, businessEmail: email });
+    return { contact, lead };
+  }
+
+  test('a reply in a conversation stored on the company lead links to the lead of the person in it', async () => {
+    const user = await rep();
+    const { company } = await storedOnCompanyLead(user);
+    const elaine = await personWithLead(company.id, 'elaine@acme.com');
+    expect(await matchMail(prisma, user, {
+      threadId: 'conv-p', counterparts: ['Elaine@Acme.com'], ownAddress: own,
+      message: { from: ' Elaine@Acme.com ', to: [own], cc: [] },
+    })).toEqual({ leadId: elaine.lead.id, contactId: elaine.contact.id, companyId: company.id });
+  });
+
+  test('a message with two company people each with a lead links by sender, then To, then Cc', async () => {
+    const user = await rep();
+    const { company } = await storedOnCompanyLead(user);
+    const elaine = await personWithLead(company.id, 'elaine@acme.com');
+    const raj = await personWithLead(company.id, 'raj@acme.com');
+    const ivy = await personWithLead(company.id, 'ivy@acme.com');
+    const match = (message: { from: string; to: string[]; cc: string[] }) => matchMail(prisma, user, {
+      threadId: 'conv-p', counterparts: [message.from, ...message.to, ...message.cc], ownAddress: own, message,
+    });
+    // Sender first.
+    expect(await match({ from: 'raj@acme.com', to: ['elaine@acme.com'], cc: ['ivy@acme.com'] }))
+      .toEqual({ leadId: raj.lead.id, contactId: raj.contact.id, companyId: company.id });
+    // Our own mailbox (a team address) is never the person: the first To, then the first Cc.
+    expect(await match({ from: own, to: [user.email, 'ivy@acme.com', 'elaine@acme.com'], cc: ['raj@acme.com'] }))
+      .toEqual({ leadId: ivy.lead.id, contactId: ivy.contact.id, companyId: company.id });
+    expect(await match({ from: own, to: ['someone@gmail.com'], cc: ['elaine@acme.com', 'raj@acme.com'] }))
+      .toEqual({ leadId: elaine.lead.id, contactId: elaine.contact.id, companyId: company.id });
+  });
+
+  test('domain-only mail from a person with no lead keeps today\'s rule (open, most recently updated company lead)', async () => {
+    const user = await rep();
+    const { company, companyLead } = await storedOnCompanyLead(user);
+    const elaine = await personWithLead(company.id, 'elaine@acme.com');
+    await makeContact({ companyId: company.id, businessEmail: 'bo@acme.com' });
+    // In the stored conversation: an unknown person, or a saved contact without a lead (the person in it), keeps the stored link.
+    expect(await matchMail(prisma, user, {
+      threadId: 'conv-p', counterparts: ['new.person@acme.com'], ownAddress: own,
+      message: { from: 'new.person@acme.com', to: [own], cc: [] },
+    })).toEqual({ leadId: companyLead.id, contactId: null, companyId: company.id });
+    expect(await matchMail(prisma, user, {
+      threadId: 'conv-p', counterparts: ['bo@acme.com', 'elaine@acme.com'], ownAddress: own,
+      message: { from: 'bo@acme.com', to: [own], cc: ['elaine@acme.com'] },
+    })).toEqual({ leadId: companyLead.id, contactId: null, companyId: company.id });
+    // A new conversation: the company's open lead, most recently updated.
+    const newer = await makeLead({ companyId: company.id });
+    await touch(companyLead.id, '2026-11-01T00:00:00Z');
+    await touch(elaine.lead.id, '2026-11-10T00:00:00Z');
+    await touch(newer.id, '2026-11-20T00:00:00Z');
+    expect(await matchMail(prisma, user, {
+      threadId: null, counterparts: ['new.person@acme.com'], ownAddress: own,
+      message: { from: 'new.person@acme.com', to: [own], cc: [] },
+    })).toEqual({ leadId: newer.id, contactId: null, companyId: company.id });
+  });
+
+  test('an own-conversation link to a different company still wins (rule 1 unchanged there)', async () => {
+    const user = await rep();
+    const other = await makeCompany({ website: 'https://globex.com' });
+    const otherLead = await makeLead({ companyId: other.id });
+    await prisma.emailMessage.create({
+      data: { userId: user.id, folder: 'sent', status: 'sent', fromAddress: own, subject: 's', threadId: 'conv-x', leadId: otherLead.id, companyId: other.id },
+    });
+    const company = await makeCompany({ website: 'https://acme.com' });
+    await personWithLead(company.id, 'elaine@acme.com');
+    expect(await matchMail(prisma, user, {
+      threadId: 'conv-x', counterparts: ['elaine@acme.com'], ownAddress: own,
+      message: { from: 'elaine@acme.com', to: [own], cc: [] },
+    })).toEqual({ leadId: otherLead.id, contactId: null, companyId: other.id });
+  });
+});

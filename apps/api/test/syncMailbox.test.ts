@@ -453,6 +453,23 @@ describe('lead mail only (web-mail release 1)', () => {
     expect(await prisma.emailMessage.findFirstOrThrow({ where: { graphId: fwd.id } })).toMatchObject({ leadId: acme.lead.id, threadId: 'conv-fwd' });
   });
 
+  test('a reply from a person with their own lead in a conversation stored on Ana\'s lead links to that person\'s lead (one lead per person)', async () => {
+    const { user, account } = await mailbox();
+    const elaine = await makeContact({ companyId: acme.company.id, businessEmail: 'elaine@acme.com' });
+    const elaineLead = await makeLead({ companyId: acme.company.id, contactId: elaine.id, businessEmail: 'elaine@acme.com' });
+    await prisma.emailMessage.create({
+      data: {
+        userId: user.id, accountId: account.id, graphId: 'first', folder: 'inbox', status: 'received', source: 'sync', fromAddress: 'ana@acme.com',
+        subject: 'Proposal', threadId: 'conv-two', leadId: acme.lead.id, contactId: acme.contact.id, companyId: acme.company.id,
+      },
+    });
+    const reply = msg({ subject: 'RE: Proposal', from: { name: 'Elaine', address: 'elaine@acme.com' }, to: [ADDRESS], cc: ['ana@acme.com'], conversationId: 'conv-two' });
+    const { graph } = scripted({ 'start:inbox': final('inbox', [reply]) });
+    await syncMailboxHandler(job(account.id), { graph });
+    expect(await prisma.emailMessage.findFirstOrThrow({ where: { graphId: reply.id } }))
+      .toMatchObject({ leadId: elaineLead.id, contactId: elaine.id, companyId: acme.company.id });
+  });
+
   test('colleague-only mail at daitpartners.com is not stored', async () => {
     const { account } = await mailbox();
     const m = msg({ from: { name: 'Raj', address: 'raj@daitpartners.com' }, to: [ADDRESS], cc: ['carlos@daitpartners.com'] });

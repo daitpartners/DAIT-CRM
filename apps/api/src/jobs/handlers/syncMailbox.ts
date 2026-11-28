@@ -222,6 +222,8 @@ export async function storeMessage(
     // Inbound To counts too (a lead written to alongside the user); own and colleague addresses are dropped by matchMail.
     counterparts: outbound ? [...m.to, ...m.cc, ...m.bcc] : [...(m.from ? [m.from.address] : []), ...m.cc, ...m.to],
     ownAddress: account.address,
+    // The person in it (sender, then To, then Cc) takes their own lead over a conversation stored on the company's.
+    message: { from: m.from?.address ?? '', to: m.to, cc: m.cc },
   });
   const threadId = m.conversationId?.slice(0, 255) ?? null;
   const attachments = await attachmentColumns(account, m, ctx);
