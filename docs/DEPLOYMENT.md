@@ -664,9 +664,80 @@ these additions.
 **Rollback:** switch back to the previous release as in "Rolling back". There is no schema change; the removed lines
 are not put back by a rollback (restore `dait_crm-pre-timeline-automatic.dump` for that, see "Restoring").
 
+## One lead per person: deploy runbook
+
+Only after the owner says "deploy". This release (branch `lead-per-person`) makes every person their own lead under
+their company: adding a person creates their lead, mail goes to the lead of the person in it, a Won lead makes its
+person a customer. It runs on top of the timeline-without-bounces release (live as `caf3ba3`). Follow "Deploying a
+release to live" with these additions; each step below names where it fits.
+
+Run steps 5 to 7 at a quiet time (evening or weekend): each company's split holds the timeline locks of that
+company's leads, so mail for those leads arriving meanwhile waits a moment.
+
+1. **Back up first** (step 1 of "Deploying a release to live"), named `dait_crm-pre-lead-per-person.dump`. It is the
+   only way to undo the split (see Rollback).
+2. **Check only migration 29 is pending** (after step 3, as `daitcrm` in `~/build/<sha>`; read only):
+
+   ```
+   node --env-file=$HOME/live/shared/.env node_modules/prisma/build/index.js migrate status --schema prisma/schema.prisma
+   ```
+
+   It must list exactly one migration not yet applied, `20261228100000_lead_per_person` (it adds
+   `contacts.customer_since` and a unique index so two leads never share a person; nothing is dropped). Anything else
+   means stop and ask.
+3. **Install and check** (steps 4–5 of "Deploying a release to live"; the install applies migration 29).
+4. **Check no lead-mail backfill is running** (as root):
+
+   ```
+   sudo -u postgres psql -d dait_crm -c "SELECT count(*) FROM mail_backfills WHERE status IN ('queued','running');"
+   ```
+
+   It must show 0 (a new lead or contact queues a search; wait a few minutes and check again).
+5. **Dry run of the split** (as `daitcrm`; counts only, never names, addresses or subjects):
+
+   ```
+   cd ~/live/current/apps/api
+   node --env-file=$HOME/live/shared/.env dist/cli/lead-split.js
+   ```
+
+   Show the owner the line
+   `lead-split: dry run companies=… leads=… contacted=… emails=… lines=… tasks=… quotations=… recipients=… customers=…`
+   (expected about 28 companies and 70 leads; `contacted` new leads that start as Contacted because the team has
+   emailed them; `emails` emails moving to a person's own lead, copies in two mailboxes counted once; `lines` timeline
+   lines moving with them; `tasks` email follow-up tasks moving with their email; `quotations` and `recipients`
+   quotations and Mailer rows of the person; `customers` people of Won leads made customers, 0 today). The dry run makes
+   the same changes in a transaction it rolls back, so these are the numbers `--apply` will give.
+6. **The split** — with the owner's OK, check the backfill count of step 4 is still 0, then:
+
+   ```
+   node --env-file=$HOME/live/shared/.env dist/cli/lead-split.js --apply
+   ```
+
+   It prints the same line with `applied`. It commits one company at a time; if it stops with an error, the companies
+   already done stay done and running it again carries on with the rest.
+7. **Re-run shows 0**: the dry run again (step 5's command) must show `companies=0 leads=0 … customers=0`. People
+   added since step 6 already got their own lead when they were added, so it stays 0.
+8. **Check KPMG**: the Leads list shows a lead for Elaine Reyes under KPMG, owned like LD-1407 and Contacted; its
+   timeline starts with `Split from LD-1407` and shows Carlos's `Email sent · …` and her reply. LD-1407 stays Amanda
+   Soendoro's lead with the company history (created, assignment, notes).
+
+**Rollback:** switch back to `caf3ba3` as in "Rolling back" (as `daitcrm`):
+
+```
+ln -sfn ~/live/releases/caf3ba3 ~/live/current
+pm2 startOrReload ~/live/current/deploy/ecosystem.config.cjs --only crm-live,crm-live-worker --update-env
+curl -s http://127.0.0.1:3090/api/health      # shows caf3ba3
+```
+
+Migration 29 stays: it only adds a column and an index, and `caf3ba3` runs on it (Switch contact to a person who
+already has their own lead is then refused with an error, which is what the new rule wants anyway). The split leads,
+and the mail, lines, tasks, quotations and Mailer rows moved to them, stay too: `caf3ba3` shows them as ordinary leads.
+To undo the split itself, restore `dait_crm-pre-lead-per-person.dump` (see "Restoring"). That loses everything written
+since the backup (new mail links, edits, tasks), so ask the owner first.
+
 ## One-time steps after a release
 
-All of these have already been run on live; they are kept for reference and for a rebuild.
+All of these have already been run on live, except those marked "not yet run"; they are kept for reference and for a rebuild.
 
 - **Release 1C:** import of the 21 Nov 2026 prospects (`leads_pending_1C.csv`) with
   `apps/api/dist/cli/import-prospects-2026-11-21.js --file <csv> --owners "Deepak=<email>,Carlos=<email>"`, first with
@@ -713,17 +784,23 @@ All of these have already been run on live; they are kept for reference and for 
   stop the worker, clear `email_accounts.sync_state`, start the worker, so flags already set in Outlook reach stored mail; the command and how to tell it
   has finished are in "Web mail release 2: deploy runbook", step 1. Then that runbook's step 2 (flag due-date check).
 
-- **Lead mail timeline — merge duplicate mail rows** (not yet run): `cd ~/live/current/apps/api && node
+- **Lead mail timeline — merge duplicate mail rows** (done on live 28 Nov 2026: 225 removed, 117 links carried): `cd ~/live/current/apps/api && node
   --env-file=$HOME/live/shared/.env dist/cli/mail-dedupe.js` (no flag, or `--dry-run`: counts only), then with
   `--apply`; any other argument is rejected with exit 1. Safe to run again (0 groups). Details in "Lead mail timeline:
   deploy runbook", step 3.
-- **Lead mail timeline — past lead mail on the timelines** (not yet run; after the merge above): `node
+- **Lead mail timeline — past lead mail on the timelines** (done on live 28 Nov 2026: 175 lines on 117 leads, 116 moved to Contacted; after the merge above): `node
   --env-file=$HOME/live/shared/.env dist/cli/lead-mail-timeline.js` from the same folder (dry run), then with
   `--apply`. The dry run makes the same changes in a transaction it rolls back, so its counts are what `--apply` does.
   Safe to run again (`lines=0`). Details in that runbook, step 4.
-- **Timeline without bounces — take bounces off the timelines** (not yet run): `cd ~/live/current/apps/api && node
+- **Timeline without bounces — take bounces off the timelines** (done on live 28 Nov 2026: 15 removed): `cd ~/live/current/apps/api && node
   --env-file=$HOME/live/shared/.env dist/cli/timeline-automatic.js` (dry run), then with `--apply`; any other argument
   is rejected with exit 1. Safe to run again (`lines=0`). Details in "Timeline without bounces: deploy runbook", step 3.
+- **One lead per person — the split** (not yet run; after the release is installed, backup
+  `dait_crm-pre-lead-per-person.dump` first): `cd ~/live/current/apps/api && node --env-file=$HOME/live/shared/.env
+  dist/cli/lead-split.js` (dry run: the same changes in a transaction it rolls back, so its counts are what `--apply`
+  does), then with `--apply`; any other argument is rejected with exit 1. Gives each person without a lead their own
+  lead with their emails, timeline lines, email follow-up tasks, quotations and Mailer rows, and makes the people of
+  Won leads customers. Safe to run again (`leads=0`). Details in "One lead per person: deploy runbook", steps 4–7.
 
 ## Setting the server up from scratch (reference)
 

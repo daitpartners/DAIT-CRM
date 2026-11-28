@@ -66,6 +66,8 @@ const TIMELINE: Rule[] = [
   [/^(\d+) open task\(s\) closed$/, (t, m) => (m[1] === '1' ? t('1 open task closed') : t('{n} open tasks closed', { n: m[1]! }))],
   [/^AI enrichment queued for (.+)$/, (t, m) => t('AI enrichment queued for {company}', { company: m[1]! })],
   [/^Contact moved to (.+)$/, (t, m) => t('Contact moved to {company}', { company: m[1]! })],
+  // One lead per person: the first line of a lead the one-time split made.
+  [/^Split from (\S+)$/, (t, m) => t('Split from {number}', { number: m[1]! })],
   [/^Converted to project (\S+)$/, (t, m) => t('Converted to project {number}', { number: m[1]! })],
   [/^Project created · (.+)$/, (t, m) => t('Project created · {name}', { name: m[1]! })],
   [/^Quotation drafted · (\S+)$/, (t, m) => t('Quotation drafted · {number}', { number: m[1]! })],

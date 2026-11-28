@@ -1604,6 +1604,7 @@
   "{n} open tasks closed": "{n} tareas abiertas cerradas",
   "AI enrichment queued for {company}": "Enriquecimiento con IA en cola para {company}",
   "Contact moved to {company}": "Contacto movido a {company}",
+  "Split from {number}": "Separado de {number}",
   "Quotation drafted · {number}": "Presupuesto en borrador · {number}",
   "Quotation sent · {number} rev {n}": "Presupuesto enviado · {number} rev {n}",
   "Quotation accepted · {number}": "Presupuesto aceptado · {number}",

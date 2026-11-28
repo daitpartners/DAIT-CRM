@@ -1,0 +1,267 @@
+import type { EmailMessage } from '@prisma/client';
+import { beforeEach, describe, expect, test } from 'vitest';
+import { prisma } from '../src/db';
+import { encrypt } from '../src/crypto/tokens';
+import { SPLIT_USAGE, parseSplitArgs, splitLeads } from '../src/leads/split';
+import { resetDb, seedLookups } from './helpers';
+import { makeCompany, makeContact, makeLead, makeProject, makeUser } from './factory';
+
+/** One lead per person, Task 4: the one-time split gives each person without a lead their own lead and history. */
+
+beforeEach(async () => {
+  await resetDb();
+  await seedLookups();
+});
+
+const CARLOS = 'carlos@daitpartners.com';
+const DEEPAK = 'deepak@daitpartners.com';
+const AMANDA = 'amanda@kpmg.com';
+const ELAINE = 'elaine@kpmg.com';
+const NICOLE = 'nicole@kpmg.com';
+const AT = new Date('2026-11-20T10:00:00Z');
+const at = (minutes: number) => new Date(AT.getTime() + minutes * 60_000);
+const CREATED = new Date('2026-11-22T09:00:00Z');
+
+let n = 0;
+async function row(userId: number, accountId: number | null, data: Partial<EmailMessage>) {
+  n += 1;
+  return prisma.emailMessage.create({
+    data: {
+      userId, accountId, folder: 'inbox', status: 'received', source: 'sync', fromAddress: ELAINE, toAddresses: [CARLOS],
+      subject: `Subject ${n}`, bodyText: 'Hi', graphId: `g-${n}`, messageId: `<m${n}@kpmg.com>`, threadId: `conv-${n}`, occurredAt: AT,
+      ...(data as object),
+    },
+  });
+}
+
+/** The KPMG-like fixture of the brief. */
+async function kpmg() {
+  const carlos = await makeUser({ role: 'ADMINISTRATOR', name: 'Carlos Mendez', email: CARLOS });
+  const deepak = await makeUser({ role: 'ADMINISTRATOR', name: 'Deepak Singh', email: DEEPAK });
+  const box = (userId: number, address: string) =>
+    prisma.emailAccount.create({ data: { userId, address, provider: 'microsoft', kind: 'personal', refreshTokenEnc: encrypt('rt'), status: 'connected' } });
+  const carlosBox = await box(carlos.id, CARLOS);
+  const deepakBox = await box(deepak.id, DEEPAK);
+  const company = await makeCompany({ name: 'KPMG', website: 'https://kpmg.com' });
+  const amanda = await makeContact({ companyId: company.id, firstName: 'Amanda', lastName: 'Soendoro', businessEmail: AMANDA });
+  const elaine = await makeContact({ companyId: company.id, firstName: 'Elaine', lastName: 'Reyes', businessEmail: ELAINE });
+  const nicole = await makeContact({ companyId: company.id, firstName: 'Nicole', lastName: 'Tan', businessEmail: NICOLE });
+  const main = await makeLead({
+    companyId: company.id, contactId: amanda.id, companyName: 'KPMG', status: 'Not Contacted', assignedToId: carlos.id,
+    createdById: deepak.id, createdAt: CREATED, country: 'United States', city: 'New York', website: 'https://kpmg.com',
+    leadSource: 'Import', outreachLanguage: 'en', leadType: 'Prospect', priority: 'High', businessEmail: AMANDA,
+    nextFollowUp: new Date('2026-12-01T00:00:00Z'),
+  });
+
+  // Company-level history: stays.
+  const created = await prisma.leadActivity.create({ data: { leadId: main.id, activityType: 'created', title: 'Lead created', byUserId: deepak.id, occurredAt: CREATED } });
+  const note = await prisma.leadActivity.create({ data: { leadId: main.id, activityType: 'note', title: 'Note', body: 'Big firm', byUserId: carlos.id } });
+
+  // Carlos's sent email to Elaine, stored in Carlos's Sent and in Deepak's Cc'd Inbox, with its line.
+  const common = { messageId: '<proposal@daitpartners.com>', subject: 'Proposal', fromAddress: CARLOS, toAddresses: [ELAINE], ccAddresses: [DEEPAK], leadId: main.id, contactId: amanda.id, companyId: company.id };
+  const sent = await row(carlos.id, carlosBox.id, { ...common, folder: 'sent', status: 'sent', source: 'crm', occurredAt: at(0) });
+  const copy = await row(deepak.id, deepakBox.id, { ...common, occurredAt: at(0) });
+  const sentLine = await prisma.leadActivity.create({
+    data: { leadId: main.id, activityType: 'email', title: 'Email sent · Proposal', relatedType: 'email_message', relatedId: sent.id, byUserId: carlos.id, occurredAt: at(0) },
+  });
+  // Elaine's reply, with its line.
+  const reply = await row(carlos.id, carlosBox.id, { subject: 'Re: Proposal', leadId: main.id, contactId: amanda.id, companyId: company.id, occurredAt: at(30) });
+  const replyLine = await prisma.leadActivity.create({
+    data: { leadId: main.id, activityType: 'email', title: 'Email received · Re: Proposal', relatedType: 'email_message', relatedId: reply.id, occurredAt: at(30) },
+  });
+  // Amanda's own email, and one to Amanda with Elaine in Cc: Amanda is the person in both, so both stay.
+  const fromAmanda = await row(carlos.id, carlosBox.id, { fromAddress: AMANDA, subject: 'Hello', leadId: main.id, contactId: amanda.id, occurredAt: at(40) });
+  const amandaLine = await prisma.leadActivity.create({
+    data: { leadId: main.id, activityType: 'email', title: 'Email received · Hello', relatedType: 'email_message', relatedId: fromAmanda.id, occurredAt: at(40) },
+  });
+  const toAmanda = await row(carlos.id, carlosBox.id, {
+    folder: 'sent', status: 'sent', fromAddress: CARLOS, toAddresses: [AMANDA], ccAddresses: [ELAINE], leadId: main.id, contactId: amanda.id, occurredAt: at(50),
+  });
+
+  // The email follow-up task from Carlos's send (with the audit row sendUserEmail writes); it stands in for the lead's
+  // follow-up (same day as nextFollowUp).
+  const task = await prisma.task.create({
+    data: { leadId: main.id, origin: 'email_follow_up', title: 'Chase Elaine', dueDate: new Date('2026-12-01T00:00:00Z'), assignedToId: carlos.id },
+  });
+  await prisma.auditLog.create({
+    data: { entityType: 'task', entityId: String(task.id), action: 'create', userId: carlos.id, after: { origin: 'email_follow_up', leadId: main.id, emailMessageId: sent.id } },
+  });
+  const ownTask = await prisma.task.create({
+    data: { leadId: main.id, origin: 'manual', title: 'Call the office', dueDate: new Date('2026-12-02T00:00:00Z'), assignedToId: carlos.id },
+  });
+
+  // A quotation to Nicole with its "Quotation sent" line.
+  const quotation = await prisma.quotation.create({
+    data: {
+      number: 'Q-2026-001', companyId: company.id, leadId: main.id, contactId: nicole.id, ownerId: carlos.id,
+      quotationDate: new Date('2026-11-24'), currency: 'USD', subject: 'Audit portal', status: 'Sent',
+    },
+  });
+  const quoteLine = await prisma.leadActivity.create({
+    data: { leadId: main.id, activityType: 'quote', title: 'Quotation sent · Q-2026-001 rev 1', relatedType: 'quotation', relatedId: quotation.id, byUserId: carlos.id },
+  });
+  // A Mailer recipient row for Elaine.
+  const campaign = await prisma.emailCampaign.create({
+    data: { name: 'Nov', templateName: 'T', subject: 'S', body: 'B', senderId: carlos.id, senderAddress: CARLOS, intervalMinutes: 5, lawfulBasis: 'Legitimate interest', status: 'Completed' },
+  });
+  const recipient = await prisma.emailCampaignRecipient.create({
+    data: { campaignId: campaign.id, leadId: main.id, contactId: elaine.id, toAddress: ELAINE, timezoneSource: 'company', status: 'Queued', position: 1 },
+  });
+  // A project and a calendar event on the company lead: they stay.
+  const project = await makeProject({ companyId: company.id, managerId: carlos.id, leadId: main.id });
+  const event = await prisma.calendarEvent.create({
+    data: { userId: carlos.id, accountId: carlosBox.id, graphId: 'ev-1', subject: 'Call', startsAt: at(60), endsAt: at(90), leadId: main.id, companyId: company.id },
+  });
+
+  return {
+    carlos, deepak, company, amanda, elaine, nicole, main, created, note, sent, copy, sentLine, reply, replyLine, fromAmanda,
+    amandaLine, toAmanda, task, ownTask, quotation, quoteLine, recipient, project, event,
+  };
+}
+
+const run = (apply: boolean, lines: string[] = []) => splitLeads(prisma, { apply, log: (l) => lines.push(l) });
+const leadOf = (contactId: number) => prisma.lead.findFirstOrThrow({ where: { contactId } });
+const ZERO = { companies: 0, leads: 0, contacted: 0, emails: 0, lines: 0, tasks: 0, quotations: 0, recipients: 0, customers: 0 };
+
+describe('lead-split', () => {
+  test("creates one lead per person without a lead, keeping the main lead's created date and owner", async () => {
+    const f = await kpmg();
+    const before = Date.now();
+    const out: string[] = [];
+
+    const counts = await run(true, out);
+
+    expect(counts).toEqual({ companies: 1, leads: 2, contacted: 1, emails: 2, lines: 3, tasks: 1, quotations: 1, recipients: 1, customers: 0 });
+    expect(out).toEqual(['lead-split: applied companies=1 leads=2 contacted=1 emails=2 lines=3 tasks=1 quotations=1 recipients=1 customers=0']);
+    const elaine = await leadOf(f.elaine.id);
+    const nicole = await leadOf(f.nicole.id);
+    for (const [lead, email] of [[elaine, ELAINE], [nicole, NICOLE]] as const) {
+      expect(lead).toMatchObject({
+        companyId: f.company.id, companyName: 'KPMG', country: 'United States', city: 'New York', website: 'https://kpmg.com',
+        leadSource: 'Import', outreachLanguage: 'en', leadType: 'Prospect', priority: 'High', assignedToId: f.carlos.id,
+        createdById: f.deepak.id, createdAt: CREATED, businessEmail: email, nextFollowUp: null,
+      });
+      const lines = await prisma.leadActivity.findMany({ where: { leadId: lead.id, activityType: { not: 'email' }, relatedType: null }, orderBy: { id: 'asc' } });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ activityType: 'created', title: `Split from ${f.main.number}`, byUserId: null });
+      expect(lines[0]!.occurredAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+      const assignments = await prisma.leadAssignment.findMany({ where: { leadId: lead.id } });
+      expect(assignments).toEqual([expect.objectContaining({ fromUserId: null, toUserId: f.carlos.id, byUserId: null, note: `split from ${f.main.number}` })]);
+    }
+    // Elaine has a team email to her address: Contacted. Nicole only has a quotation (no stored email): New.
+    expect(elaine.status).toBe('Contacted');
+    expect(nicole.status).toBe('New');
+    // The company lead stays Amanda's, untouched.
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: f.main.id } })).toMatchObject({ contactId: f.amanda.id, status: 'Not Contacted', assignedToId: f.carlos.id });
+    expect(await prisma.lead.count()).toBe(3);
+  });
+
+  test("moves each person's emails, their timeline lines and the follow-up task made from them", async () => {
+    const f = await kpmg();
+    await run(true);
+    const elaine = await leadOf(f.elaine.id);
+
+    // Both copies of Carlos's email and Elaine's reply move, with the person.
+    for (const r of [f.sent, f.copy, f.reply]) {
+      expect(await prisma.emailMessage.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ leadId: elaine.id, contactId: f.elaine.id, companyId: f.company.id });
+    }
+    for (const r of [f.fromAmanda, f.toAmanda]) {
+      expect(await prisma.emailMessage.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ leadId: f.main.id, contactId: f.amanda.id });
+    }
+    const leadOfLine = async (id: number) => (await prisma.leadActivity.findUniqueOrThrow({ where: { id } })).leadId;
+    expect(await leadOfLine(f.sentLine.id)).toBe(elaine.id);
+    expect(await leadOfLine(f.replyLine.id)).toBe(elaine.id);
+    for (const id of [f.amandaLine.id, f.created.id, f.note.id]) expect(await leadOfLine(id)).toBe(f.main.id);
+
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: f.task.id } })).leadId).toBe(elaine.id);
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: f.ownTask.id } })).leadId).toBe(f.main.id);
+    // The company lead's follow-up is re-synced: the moved task no longer stands in, so it gets its own follow-up task.
+    const followUps = await prisma.task.findMany({ where: { leadId: f.main.id, origin: 'follow_up', isDone: false } });
+    expect(followUps).toEqual([expect.objectContaining({ dueDate: new Date('2026-12-01T00:00:00Z'), assignedToId: f.carlos.id })]);
+    expect(await prisma.task.count({ where: { leadId: elaine.id, origin: 'follow_up' } })).toBe(0);
+  });
+
+  test('moves quotations and Mailer recipients of the person with their timeline lines; projects and events stay', async () => {
+    const f = await kpmg();
+    await run(true);
+    const elaine = await leadOf(f.elaine.id);
+    const nicole = await leadOf(f.nicole.id);
+
+    expect((await prisma.quotation.findUniqueOrThrow({ where: { id: f.quotation.id } })).leadId).toBe(nicole.id);
+    expect((await prisma.leadActivity.findUniqueOrThrow({ where: { id: f.quoteLine.id } })).leadId).toBe(nicole.id);
+    expect((await prisma.emailCampaignRecipient.findUniqueOrThrow({ where: { id: f.recipient.id } })).leadId).toBe(elaine.id);
+    expect((await prisma.project.findUniqueOrThrow({ where: { id: f.project.id } })).leadId).toBe(f.main.id);
+    expect((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: f.event.id } })).leadId).toBe(f.main.id);
+  });
+
+  test('marks the person of a Won lead a customer', async () => {
+    await makeUser({ email: CARLOS });
+    const company = await makeCompany({ name: 'Wonco' });
+    const sam = await makeContact({ companyId: company.id, firstName: 'Sam', businessEmail: 'sam@wonco.com' });
+    await makeLead({ companyId: company.id, contactId: sam.id, status: 'Won' });
+    const already = new Date('2026-11-01T00:00:00Z');
+    const kim = await makeContact({ companyId: company.id, firstName: 'Kim', businessEmail: 'kim@wonco.com' });
+    await prisma.contact.update({ where: { id: kim.id }, data: { customerSince: already } });
+    await makeLead({ companyId: company.id, contactId: kim.id, status: 'Won' });
+
+    expect(await run(false)).toMatchObject({ customers: 1 });
+    expect((await prisma.contact.findUniqueOrThrow({ where: { id: sam.id } })).customerSince).toBeNull();
+
+    expect(await run(true)).toEqual({ ...ZERO, customers: 1 });
+    expect((await prisma.contact.findUniqueOrThrow({ where: { id: sam.id } })).customerSince).not.toBeNull();
+    expect((await prisma.contact.findUniqueOrThrow({ where: { id: kim.id } })).customerSince).toEqual(already);
+    expect(await run(true)).toEqual(ZERO);
+  });
+
+  test('the dry run reports the same counts and writes nothing', async () => {
+    const f = await kpmg();
+    const snapshot = async () => ({
+      leads: await prisma.lead.count(),
+      activities: await prisma.leadActivity.findMany({ select: { id: true, leadId: true }, orderBy: { id: 'asc' } }),
+      assignments: await prisma.leadAssignment.count(),
+      mail: await prisma.emailMessage.findMany({ select: { id: true, leadId: true, contactId: true }, orderBy: { id: 'asc' } }),
+      tasks: await prisma.task.findMany({ select: { id: true, leadId: true }, orderBy: { id: 'asc' } }),
+      quotations: await prisma.quotation.findMany({ select: { id: true, leadId: true } }),
+      recipients: await prisma.emailCampaignRecipient.findMany({ select: { id: true, leadId: true } }),
+      audits: await prisma.auditLog.count(),
+    });
+    const before = await snapshot();
+    const dry: string[] = [];
+
+    const predicted = await run(false, dry);
+
+    expect(predicted).toEqual({ companies: 1, leads: 2, contacted: 1, emails: 2, lines: 3, tasks: 1, quotations: 1, recipients: 1, customers: 0 });
+    expect(dry).toEqual(['lead-split: dry run companies=1 leads=2 contacted=1 emails=2 lines=3 tasks=1 quotations=1 recipients=1 customers=0']);
+    expect(await snapshot()).toEqual(before);
+    expect(await run(true)).toEqual(predicted);
+  });
+
+  test('a second run creates 0 and moves 0', async () => {
+    const f = await kpmg();
+    // A person who got their own lead by hand after the deploy is skipped.
+    const sam = await makeContact({ companyId: f.company.id, firstName: 'Sam', businessEmail: 'sam@kpmg.com' });
+    await makeLead({ companyId: f.company.id, contactId: sam.id, companyName: 'KPMG' });
+    await row(f.carlos.id, null, { fromAddress: 'sam@kpmg.com', leadId: f.main.id });
+
+    expect(await run(true)).toMatchObject({ companies: 1, leads: 2 });
+    expect(await prisma.lead.count({ where: { contactId: sam.id } })).toBe(1);
+
+    expect(await run(false)).toEqual(ZERO);
+    expect(await run(true)).toEqual(ZERO);
+    expect(await prisma.lead.count()).toBe(4);
+  });
+});
+
+describe('parseSplitArgs', () => {
+  test('no flag or --dry-run is a dry run; --apply applies', () => {
+    expect(parseSplitArgs([])).toEqual({ apply: false });
+    expect(parseSplitArgs(['--dry-run'])).toEqual({ apply: false });
+    expect(parseSplitArgs(['--apply'])).toEqual({ apply: true });
+  });
+
+  test('an unknown argument or both flags is an error', () => {
+    expect(parseSplitArgs(['--aply'])).toEqual({ error: 'unknown argument: --aply' });
+    expect(parseSplitArgs(['--apply', '--dry-run'])).toEqual({ error: '--apply and --dry-run together' });
+    expect(SPLIT_USAGE).toBe('usage: lead-split [--dry-run | --apply]  (no flag = dry run)');
+  });
+});

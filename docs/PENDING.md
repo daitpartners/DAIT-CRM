@@ -5,7 +5,7 @@ in the git history).
 
 ## Where things stand (28 Nov 2026)
 
-- **Live** at crm.daitpartners.com: release `edd28f9` (lead mail timeline, below) on top of web-mail release 3 `e83f6ea` (inline reply, full-page New message,
+- **Live** at crm.daitpartners.com: release `caf3ba3` (bounces off the timelines) on top of `edd28f9` (lead mail timeline, below) on top of web-mail release 3 `e83f6ea` (inline reply, full-page New message,
   drafts in Outlook, signature, Schedule send, Undo send, follow-up box after Send, task priority and note), live since
   28 Nov 2026. Your live check of the new Outlook actions is still pending (see "Live: web-mail release 3" below).
   Web-mail release 2's Outlook actions were checked on your own mailbox, all worked; release 1's backfill and clean-up
@@ -14,11 +14,16 @@ in the git history).
   timeline by itself, the email Lead box shows the person in the email). One-time steps done on live: 225 duplicate
   copies removed (117 lead links carried), 175 past-mail timeline lines added on 117 leads, 116 leads moved to
   Contacted. Backup before it: `dait_crm-pre-lead-mail-timeline.dump`.
-- **Ready, not yet live (branch `timeline-skip-auto`, owner OK 28 Nov):** bounces and automatic replies stay off the
-  lead timelines (still in the Email screen, never change a stage; Log as activity can still log one by hand). On
-  deploy, a one-time `timeline-automatic` clean-up removes the ones already there (about 15). Runbook:
-  `docs/DEPLOYMENT.md`, "Timeline without bounces: deploy runbook".
-- **Next (owner approved 28 Nov):** one lead per person — plan `docs/superpowers/plans/2026-11-28-lead-per-person.md`.
+- **Live since 28 Nov 2026 as `caf3ba3`:** bounces and automatic replies stay off the lead timelines (still in the
+  Email screen, never change a stage; Log as activity can still log one by hand). One-time `timeline-automatic`
+  clean-up done on live: 15 lines removed.
+- **In progress (owner approved 28 Nov), not yet live:** one lead per person (branch `lead-per-person`) — plan
+  `docs/superpowers/plans/2026-11-28-lead-per-person.md`. Every person at a company becomes their own lead; on deploy a
+  one-time `lead-split` (dry run shown to you first, expected about 28 companies and 70 new leads) gives the people
+  saved without a lead their own lead, owned like the company lead, with their emails, timeline lines, email follow-up
+  tasks, quotations and Mailer rows; company history stays on the company lead (KPMG LD-1407 stays Amanda's). Backup
+  first: `dait_crm-pre-lead-per-person.dump`; undoing the split means restoring it. Runbook: `docs/DEPLOYMENT.md`,
+  "One lead per person: deploy runbook".
 - **There is no test copy on the server.** Each release was checked on the developer's machine (automatic tests and
   side-by-side screenshots against the prototype) and then put live by hand, only after you said "deploy". How that is
   done, and how to undo it, is in `docs/DEPLOYMENT.md`.

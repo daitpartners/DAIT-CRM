@@ -29,6 +29,8 @@ describe('stored system texts in the reader language (review #04)', () => {
   it('French too, and system-written detail lines part by part', () => {
     expect(notificationText(tFr, 'Lead LD-1013 assigned to you')).toBe('Lead LD-1013 qui vous est attribué');
     expect(timelineTitle(tFr, 'Follow-up planned · Chase proposal')).toBe('Relance planifiée · Chase proposal');
+    expect(timelineTitle(tEs, 'Split from LD-1407', 'created')).toBe('Separado de LD-1407');
+    expect(timelineTitle(tFr, 'Split from LD-1407', 'created')).toBe('Séparé de LD-1407');
     expect(notificationDetail(tFr, 'Mailer finished · Intro', '3 sent · 1 skipped · 0 failed')).toBe('3 envoyés · 1 ignoré(s) · 0 en échec');
     expect(notificationDetail(tEs, 'Quotation accepted · Q-1 · USD 1.00', 'Convert to project?')).toBe('¿Convertir en proyecto?');
     expect(notificationDetail(tEs, 'Project created · Website', 'Meyer Bauhaus · from LD-1010')).toBe('Meyer Bauhaus · de LD-1010');
