@@ -56,6 +56,8 @@ async function leadsAtDomain(db: Db, domain: string): Promise<number[]> {
  * conversation lookup), first hit wins:
  * 1. the user's own linked conversation, as stored (its lead kept even if since moved to someone else), unless the
  *    person in `message` (personLink) has their own lead at the stored company: then that lead, person and company;
+ * 1b. with `message` and no stored conversation: the person in it (personLink, any company) when they have their own
+ *    lead: that lead, person and company;
  * 2. a lead's own address → that lead, its company and contact;
  * 3. a contact's address → the contact, its company, and the contact's lead, else the company's;
  * 4. a domain (not free mail, shared host, our own or the mailbox's): the company with that domain and its lead; else a
@@ -89,6 +91,10 @@ export async function matchMail(
     return !domain || !isOwnDomain(domain, ownDomains);
   });
   if (addresses.length === 0) return NONE;
+
+  // No stored conversation: the person in the message (sender, then To, then Cc) with their own lead decides first.
+  const own = m.message ? await personLink(db, null, m.message, ownDomains) : null;
+  if (own) return own;
 
   const byAddress = await leadsAt(db, addresses);
   if (byAddress.length > 0) {
@@ -141,35 +147,37 @@ export async function matchMail(
 
 /**
  * One lead per person (28 Nov 2026): the person in the message by the lead panel rule (personAddress: sender, then To,
- * then Cc, among the saved contacts of `companyId`, the active one first; team addresses and our own or the mailbox's
- * domain never count) when they have their own lead at that company: that lead, person and company. Else null.
+ * then Cc, among saved contacts, of `companyId` when given, else of any company; for one address the active contact
+ * first, then the lowest id, as rule 3; team addresses and our own or the mailbox's domain never count) when they have
+ * their own lead at their company: that lead, person and company. Else null (a first person without a lead is not
+ * skipped for a later one).
  */
 async function personLink(
-  db: Db, companyId: number, message: { from: string; to: string[]; cc: string[] }, ownDomains: string[],
+  db: Db, companyId: number | null, message: { from: string; to: string[]; cc: string[] }, ownDomains: string[],
 ): Promise<MailLinks | null> {
   const addresses = [...new Set([message.from, ...message.to, ...message.cc].map(normaliseAddress).filter(Boolean))];
   if (addresses.length === 0) return null;
   const [team, saved] = await Promise.all([
     teamSenders(db),
     db.contact.findMany({
-      where: { companyId, businessEmail: { in: addresses, mode: 'insensitive' } },
-      select: { id: true, businessEmail: true },
+      where: { ...(companyId !== null ? { companyId } : {}), businessEmail: { in: addresses, mode: 'insensitive' } },
+      select: { id: true, companyId: true, businessEmail: true },
       orderBy: [{ isActive: 'desc' }, { id: 'asc' }],
     }),
   ]);
-  const contactAt = new Map<string, number>();
+  const contactAt = new Map<string, { id: number; companyId: number }>();
   for (const s of saved) {
     const address = normaliseAddress(s.businessEmail);
-    if (!contactAt.has(address)) contactAt.set(address, s.id);
+    if (!contactAt.has(address)) contactAt.set(address, { id: s.id, companyId: s.companyId });
   }
   const address = personAddress(message, (a) => {
     const domain = domainOf(a);
     return !team.has(a) && !(domain && isOwnDomain(domain, ownDomains)) && contactAt.has(a);
   });
   if (address === null) return null;
-  const contactId = contactAt.get(address)!;
-  const lead = await leadOfPerson(db, contactId);
-  return lead && lead.companyId === companyId ? { leadId: lead.id, contactId, companyId } : null;
+  const contact = contactAt.get(address)!;
+  const lead = await leadOfPerson(db, contact.id);
+  return lead && lead.companyId === contact.companyId ? { leadId: lead.id, contactId: contact.id, companyId: contact.companyId } : null;
 }
 
 /** The most recent open lead the user can see among `where`, their own first (3C calendar rule). */

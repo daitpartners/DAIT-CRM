@@ -255,6 +255,42 @@ describe('one lead per person: mail goes to the lead of the person in it (28 Nov
     })).toEqual({ leadId: newer.id, contactId: null, companyId: company.id });
   });
 
+  test('the first message of a new conversation links to the lead of the person in it (sender, then To, then Cc), not the most recently updated', async () => {
+    const user = await rep();
+    const company = await makeCompany({ website: 'https://acme.com' });
+    const elaine = await personWithLead(company.id, 'elaine@acme.com');
+    const amanda = await personWithLead(company.id, 'amanda@acme.com');
+    await touch(elaine.lead.id, '2026-11-01T00:00:00Z');
+    await touch(amanda.lead.id, '2026-11-20T00:00:00Z');
+    const match = (message: { from: string; to: string[]; cc: string[] }, counterparts: string[]) =>
+      matchMail(prisma, user, { threadId: null, counterparts, ownAddress: own, message });
+    // Inbound counterparts come sender, Cc, To (syncMailbox): the person rule still takes the sender.
+    expect(await match({ from: 'elaine@acme.com', to: [own], cc: ['amanda@acme.com'] }, ['elaine@acme.com', 'amanda@acme.com', own]))
+      .toEqual({ leadId: elaine.lead.id, contactId: elaine.contact.id, companyId: company.id });
+    // From us: the first To before a Cc.
+    expect(await match({ from: own, to: [user.email, 'elaine@acme.com'], cc: ['amanda@acme.com'] }, ['amanda@acme.com', 'elaine@acme.com']))
+      .toEqual({ leadId: elaine.lead.id, contactId: elaine.contact.id, companyId: company.id });
+    // The reverse: Amanda in To, Elaine in Cc.
+    expect(await match({ from: own, to: ['amanda@acme.com'], cc: ['elaine@acme.com'] }, ['elaine@acme.com', 'amanda@acme.com']))
+      .toEqual({ leadId: amanda.lead.id, contactId: amanda.contact.id, companyId: company.id });
+  });
+
+  test('a new conversation whose first person has no lead of their own keeps today\'s rules (no skipping to a later person)', async () => {
+    const user = await rep();
+    const company = await makeCompany({ website: 'https://acme.com' });
+    const bo = await makeContact({ companyId: company.id, businessEmail: 'bo@acme.com' });
+    const elaine = await personWithLead(company.id, 'elaine@acme.com');
+    const amanda = await personWithLead(company.id, 'amanda@acme.com');
+    await touch(elaine.lead.id, '2026-11-01T00:00:00Z');
+    await touch(amanda.lead.id, '2026-11-20T00:00:00Z');
+    // Rule 2 (lead addresses): the open, most recently updated of Elaine's and Amanda's leads.
+    expect(await matchMail(prisma, user, {
+      threadId: null, counterparts: ['bo@acme.com', 'elaine@acme.com', 'amanda@acme.com'], ownAddress: own,
+      message: { from: 'bo@acme.com', to: [own], cc: ['elaine@acme.com', 'amanda@acme.com'] },
+    })).toEqual({ leadId: amanda.lead.id, contactId: amanda.contact.id, companyId: company.id });
+    expect(bo.id).toBeGreaterThan(0);
+  });
+
   test('an own-conversation link to a different company still wins (rule 1 unchanged there)', async () => {
     const user = await rep();
     const other = await makeCompany({ website: 'https://globex.com' });
