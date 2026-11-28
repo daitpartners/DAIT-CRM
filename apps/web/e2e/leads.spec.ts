@@ -5,7 +5,8 @@ test('creates a lead linked to an existing company via duplicate hint', async ({
   await signInAs(page, MAYA);
   await page.goto('/leads');
   await expect(page.getByRole('heading', { name: 'Leads', level: 1 })).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: 'Orbit Fintech' })).toBeVisible();
+  // .first(): a person added to Orbit in another spec has a lead of their own (one lead per person).
+  await expect(page.getByRole('row').filter({ hasText: 'Orbit Fintech' }).first()).toBeVisible();
 
   await page.getByRole('button', { name: 'New lead' }).click();
   await expect(page).toHaveURL(/\/leads\/new$/);

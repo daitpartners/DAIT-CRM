@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { formatMoney, isClosedStatus, safeUrl } from '@dait-crm/shared';
-import { useLeadAction, useRefreshWhenOutOfDate, type LeadFull } from '../../api/leads';
+import type { LeadFull } from '../../api/leads';
 import { keys, useLookupText } from '../../api/queries';
 import { useQuotations } from '../../api/quotations';
 import { isResearchQueued } from '../../api/research';
@@ -58,12 +58,13 @@ export function SideColumn({ lead, live, onEditSkills }: { lead: LeadFull; live:
   );
 }
 
-/** Prototype contact card without a contact: "No contact yet" + Add contact (adds one to the company and links it). */
+/**
+ * Prototype contact card without a contact: "No contact yet" + Add contact (adds one to the company as this lead's
+ * person: one lead per person, so the new person never gets a second lead).
+ */
 function NoContactCard({ lead, live }: { lead: LeadFull; live: boolean }) {
   const t = useT();
   const toast = useToast();
-  const refreshIfOutOfDate = useRefreshWhenOutOfDate();
-  const action = useLeadAction();
   const [adding, setAdding] = useState(false);
   return (
     <section className="card side-card" aria-labelledby="lead-nc-title">
@@ -89,25 +90,9 @@ function NoContactCard({ lead, live }: { lead: LeadFull; live: boolean }) {
       {adding && lead.companyId !== null ? (
         <ContactModal
           companyId={lead.companyId}
+          forLeadId={lead.id}
           onClose={() => setAdding(false)}
-          onSaved={(c) =>
-            action.mutate(
-              { lead, action: 'contact', body: { contactId: c.id } },
-              {
-                onSuccess: () => toast(t('Contact linked to {number}', { number: lead.number })),
-                // The contact exists on the company now: say so, so nobody adds the same person twice.
-                onError: (err) => {
-                  refreshIfOutOfDate(err);
-                  toast(
-                    t('{name} was added to the company but not linked to this lead. Use Switch contact in Edit profile.', {
-                      name: `${c.firstName} ${c.lastName}`.trim(),
-                    }),
-                    'warn',
-                  );
-                },
-              },
-            )
-          }
+          onSaved={() => toast(t('Contact linked to {number}', { number: lead.number }))}
         />
       ) : null}
     </section>

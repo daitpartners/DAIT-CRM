@@ -53,9 +53,11 @@ test('projects parity: app side', async ({ page }) => {
     const lead = await json<{ id: number; number: string; companyId: number }>(
       await api.post('/api/leads', { data: { companyName: `${name} ${tag}`, country, leadSource: 'Referral', assignedToId: me.id } }), 201);
     const contact = await json<{ id: number }>(await api.post('/api/contacts', {
-      data: { companyId: lead.companyId, firstName: first, lastName: last, designation, contactType, businessEmail: `${first.toLowerCase()}.${tag.toLowerCase()}@${name.split(' ')[0]!.toLowerCase()}.example` },
+      data: {
+        companyId: lead.companyId, firstName: first, lastName: last, designation, contactType, forLeadId: lead.id,
+        businessEmail: `${first.toLowerCase()}.${tag.toLowerCase()}@${name.split(' ')[0]!.toLowerCase()}.example`,
+      },
     }), 201);
-    sql(`update leads set contact_id=${contact.id} where id=${lead.id}`);
     return { ...lead, contactId: contact.id };
   }
 

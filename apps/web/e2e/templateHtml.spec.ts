@@ -102,7 +102,8 @@ test('lead page Email tab: a formatted .oft template fills the editor formatted 
   }
 
   try {
-    await page.goto('/leads');
+    // Searched: leads made by other specs (every person added gets a lead) push LD-1001 off the first page.
+    await page.goto('/leads?q=LD-1001');
     await page.getByRole('checkbox', { name: 'Select LD-1001 Northwind Logistics', exact: true }).check();
     await page.getByRole('region', { name: 'Bulk actions' }).getByRole('button', { name: 'Send via mailer' }).click();
     const dialog = page.getByRole('dialog', { name: 'Send via mailer' });

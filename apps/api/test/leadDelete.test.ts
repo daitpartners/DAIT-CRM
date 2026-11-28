@@ -598,12 +598,14 @@ describe('delete leads: review round (contacts, drafts, unknown ids, opt-outs)',
     expect(leadEdit.statusCode, leadEdit.body).toBe(200);
     expect((await prisma.lead.findUniqueOrThrow({ where: { id: loose.id } })).doNotEmail).toBe(true);
 
-    // Switch contact to a contact holding the address.
-    await prisma.contact.update({ where: { id: newId }, data: { unsubscribedAt: null } });
-    const switched = await post(`/api/leads/${lead.id}/contact`, { contactId: newId, updatedAt: lead.updatedAt.toISOString() });
+    // Switch contact to a contact holding the address (one without a lead of their own: one lead per person; the
+    // contact added above has its own lead, Do not email from the start).
+    expect((await prisma.lead.findFirstOrThrow({ where: { contactId: newId } })).doNotEmail).toBe(true);
+    const holder = await makeContact({ companyId: company.id, businessEmail: 'gone@optout.test' });
+    const switched = await post(`/api/leads/${lead.id}/contact`, { contactId: holder.id, updatedAt: lead.updatedAt.toISOString() });
     expect(switched.statusCode, switched.body).toBe(200);
     expect((await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).doNotEmail).toBe(true);
-    expect((await prisma.contact.findUniqueOrThrow({ where: { id: newId } })).unsubscribedAt).not.toBeNull();
+    expect((await prisma.contact.findUniqueOrThrow({ where: { id: holder.id } })).unsubscribedAt).not.toBeNull();
   });
 });
 

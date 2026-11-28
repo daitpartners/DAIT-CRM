@@ -14,6 +14,11 @@ export const ContactCreate = z.object({
   linkedinUrl: optionalUrl(),
   contactType: z.string().trim().min(1).max(60).default('Other'),
   isPrimary: z.boolean().default(false),
+  /**
+   * Create only: the lead (of this company, with no person yet) the new person is for, e.g. naming the person on the
+   * lead page. That lead becomes theirs instead of a new one (one lead per person: every person added gets a lead).
+   */
+  forLeadId: z.number().int().positive().optional(),
 });
 export type ContactCreate = z.infer<typeof ContactCreate>;
 
@@ -51,7 +56,7 @@ export const ContactProfile = z.object({
 }).partial();
 export type ContactProfile = z.infer<typeof ContactProfile>;
 
-export const ContactUpdate = ContactCreate.omit({ companyId: true }).partial()
+export const ContactUpdate = ContactCreate.omit({ companyId: true, forLeadId: true }).partial()
   .merge(ContactProfile)
   .extend({ isActive: z.boolean().optional(), updatedAt: z.string().datetime() });
 export type ContactUpdate = z.infer<typeof ContactUpdate>;
@@ -83,5 +88,9 @@ export const ContactListQuery = PagingQuery.extend({
   contactType: z.string().trim().min(1).max(60).optional(),
   /** '1' = include inactive contacts (default: active only, as every picker needs). */
   inactive: z.enum(['0', '1']).transform((v) => v === '1').optional(),
+  /** A lead id: only people without a lead of their own, or whose lead it is (Switch contact; one lead per person). */
+  freeForLead: z.coerce.number().int().positive().optional(),
+  /** '1' = only people without a lead of their own (a new lead's contact person; one lead per person). */
+  noLead: z.enum(['0', '1']).transform((v) => v === '1').optional(),
 });
 export type ContactListQuery = z.infer<typeof ContactListQuery>;

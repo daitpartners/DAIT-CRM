@@ -86,7 +86,8 @@ test('Email screen: read the conversation, log on the lead, create a task; team 
   await expect(reply).toBeDisabled();
   await expect(reply).toHaveAttribute('title', "View only — Neha's mailbox");
   const leads = (await (await page.request.get('/api/leads?q=Orbit')).json()) as { items: { id: number }[] };
-  await page.goto(`/leads/${leads.items[0]!.id}`);
+  // The seeded Orbit lead (the lowest id): a person added to Orbit in another spec has a lead of their own.
+  await page.goto(`/leads/${Math.min(...leads.items.map((l) => l.id))}`);
   await page.getByRole('region', { name: 'Follow-up and history' }).getByRole('tab', { name: /^Calls/ }).click();
   const timeline = page.getByRole('list', { name: 'Activity timeline' });
   await expect(timeline).toContainText('Email received');

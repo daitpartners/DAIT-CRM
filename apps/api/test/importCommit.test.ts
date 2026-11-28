@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { User } from '@prisma/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { normalisePhone, roleLabel, type ImportCommit, type ResearchValue, type RowFields } from '@dait-crm/shared';
+import { normalisePhone, problemText, roleLabel, type ImportCommit, type ResearchValue, type RowFields } from '@dait-crm/shared';
 import { prisma } from '../src/db';
 import { buildApp } from '../src/app';
 import type { AuthUser } from '../src/plugins/auth';
@@ -12,7 +12,7 @@ import { rematchBatch, stageHooks } from '../src/imports/stage';
 import { importCommitDeps, importCommitHandler } from '../src/jobs/handlers/importCommit';
 import { runOnce } from '../src/jobs/runner';
 import { fakeGraph, resetDb, seedLookups } from './helpers';
-import { makeCompany, makeContact, makeUser, signIn } from './factory';
+import { makeCompany, makeContact, makeLead, makeUser, signIn } from './factory';
 
 let app: FastifyInstance;
 beforeAll(async () => {
@@ -292,6 +292,27 @@ describe('import · creating companies, contacts and leads', () => {
     expect(row).toMatchObject({ outcome: 'Imported', contactId: null, contactCreated: false });
     expect(await prisma.contact.count({ where: { companyId: co.id } })).toBe(1);
     expect((await prisma.lead.findUniqueOrThrow({ where: { id: row!.leadId! } })).contactId).toBeNull();
+  });
+
+  it('a row for a person who already has a lead is skipped and reported; a new person at that company gets their own lead', async () => {
+    const acme = await makeCompany({ name: 'Acme Freight', country: 'India', website: 'https://acmefreight.test' });
+    const elaine = await makeContact({ companyId: acme.id, firstName: 'Elaine', lastName: 'Park', businessEmail: 'elaine@acmefreight.test' });
+    const hers = await makeLead({ companyId: acme.id, contactId: elaine.id });
+    const same = { companyName: 'Acme Freight', country: 'India', $status: 'Already in CRM', $matched: acme.id };
+    const batch = await batchWith([
+      { ...same, contactName: 'Elaine Park', email: 'ELAINE@acmefreight.test' },
+      { ...same, contactName: 'Nina Rao', email: 'nina@acmefreight.test' },
+    ]);
+    const b = await importNow(batch.id);
+    expect(b).toMatchObject({ status: 'Imported', importedCount: 1, skippedCount: 1, errorCount: 0 });
+    const rows = await rowsOf(batch.id);
+    expect(rows[0]).toMatchObject({ outcome: 'Skipped', outcomeCode: 'person_has_lead', leadId: null });
+    expect(rows[1]).toMatchObject({ outcome: 'Imported', contactCreated: true });
+    expect(await prisma.lead.findMany({ where: { contactId: elaine.id }, select: { id: true } })).toEqual([{ id: hers.id }]);
+    const nina = await prisma.lead.findUniqueOrThrow({ where: { id: rows[1]!.leadId! }, include: { contact: true } });
+    expect(nina).toMatchObject({ companyId: acme.id, contact: { firstName: 'Nina', lastName: 'Rao' } });
+    expect(await prisma.lead.count({ where: { companyId: acme.id } })).toBe(2);
+    expect(problemText({ code: 'person_has_lead', level: 'info' }, 'en')).toBe('Left out: this person already has their own lead');
   });
 
   it('the same company twice, and a row matching a company an earlier row created → one company, each row its own contact and lead', async () => {

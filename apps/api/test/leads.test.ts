@@ -298,6 +298,31 @@ describe('leads API', () => {
     expect(act).toMatchObject({ activityType: 'assign', title: 'Contact switched to Ada Lovelace' });
   });
 
+  it('Switch contact refuses a person who already has a lead', async () => {
+    const rep = await as('SALES_REPRESENTATIVE');
+    const company = await makeCompany();
+    const taken = await makeContact({ companyId: company.id, firstName: 'Elaine' });
+    await makeLead({ companyId: company.id, contactId: taken.id });
+    const free = await makeContact({ companyId: company.id, firstName: 'Nicole' });
+    const current = await makeContact({ companyId: company.id, firstName: 'Amanda' });
+    const lead = await makeLead({ companyId: company.id, contactId: current.id, assignedToId: rep.user.id });
+    const url = `/api/leads/${lead.id}/contact`;
+    const refused = await req('POST', url, rep.cookie, { contactId: taken.id, updatedAt: stamp(lead) });
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json()).toMatchObject({ error: 'validation', issues: [{ path: ['contactId'], message: 'This person already has a lead' }] });
+    expect((await reload(lead.id)).contactId).toBe(current.id);
+    // Choosing the lead's own person again is not a refusal.
+    expect((await req('POST', url, rep.cookie, { contactId: current.id, updatedAt: stamp(await reload(lead.id)) })).statusCode).toBe(200);
+
+    // The picker lists only people without a lead, or this lead's own person.
+    const list = await req('GET', `/api/contacts?companyId=${company.id}&freeForLead=${lead.id}`, rep.cookie);
+    expect(list.statusCode).toBe(200);
+    expect(list.json().items.map((c: { id: number }) => c.id).sort()).toEqual([free.id, current.id].sort());
+    // A new lead's picker: only people without a lead.
+    const fresh = await req('GET', `/api/contacts?companyId=${company.id}&noLead=1`, rep.cookie);
+    expect(fresh.json().items.map((c: { id: number }) => c.id)).toEqual([free.id]);
+  });
+
   it('archive hides the lead and refuses edits', async () => {
     const mgr = await as('MANAGER');
     const lead = await makeLead();

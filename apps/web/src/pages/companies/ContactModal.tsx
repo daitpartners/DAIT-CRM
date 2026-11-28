@@ -20,8 +20,13 @@ type Props = {
   /** Edit this contact; leave out to add one. */
   contact?: ContactSummary;
   onClose: () => void;
-  /** Called with the saved contact before the dialog closes (the lead page links a new contact to its lead). */
+  /** Called with the saved contact before the dialog closes. */
   onSaved?: (contact: ContactSummary) => void;
+  /**
+   * Adding only: the lead (without a person yet) the new contact is for. It becomes that lead's person instead of
+   * getting a lead of its own (one lead per person).
+   */
+  forLeadId?: number;
 };
 
 /** Form state: text inputs hold strings ('' = empty); the shared schema trims them and turns '' into null. */
@@ -62,7 +67,7 @@ function fieldMessage(t: TFn, field: Field): string {
 }
 
 /** Add or edit a contact (section F), validated with the shared ContactCreate / ContactUpdate schemas. */
-export function ContactModal({ companyId, contact, onClose, onSaved }: Props) {
+export function ContactModal({ companyId, contact, onClose, onSaved, forLeadId }: Props) {
   const t = useT();
   const lang = useLang();
   const toast = useToast();
@@ -109,7 +114,7 @@ export function ContactModal({ companyId, contact, onClose, onSaved }: Props) {
   function submit(v: Values) {
     if (blocked) return;
     save.mutate(
-      { id: contact?.id, body: v as unknown as ContactCreate },
+      { id: contact?.id, body: (contact || forLeadId === undefined ? v : { ...v, forLeadId }) as unknown as ContactCreate },
       {
         onSuccess: (saved) => {
           toast(editing ? t('Contact updated') : t('{name} added', { name: `${saved.firstName} ${saved.lastName}` }));

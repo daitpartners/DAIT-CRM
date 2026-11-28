@@ -5,7 +5,8 @@
  * - A row's company is the CRM company it matches (or one an earlier row of the batch created), never overwritten; else
  *   a new company from the row's own values.
  * - The contact (owner rule): on that company, matched by email, else by normalised full name; reused untouched, or
- *   added as a new contact (primary only on a company this row created).
+ *   added as a new contact (primary only on a company this row created). A matched person who already has a lead gets
+ *   no second one (one lead per person): the row is Skipped `person_has_lead` and creates nothing.
  * - The lead: lead source "Import" with the batch number, the batch's outreach language and lead type, assigned by the
  *   allocation rules, quietly (no "Review new lead" task or notification); with "notify", one notification per assignee.
  * - Research values (release-4 golden rule): company values go to empty, unverified fields only, as suggestions, or
@@ -501,6 +502,12 @@ export async function importRow(
   const email = clean(f.email)?.toLowerCase() ?? null;
   const contactName = clean(f.contactName);
   let contact = await findContactOnCompany(tx, company.id, { email, name: contactName });
+  // One lead per person: a person who already has a lead gets no second one. Nothing is created for the row; it is
+  // left out, saying why (rows to fix: "this person already has their own lead").
+  if (contact && (await tx.lead.count({ where: { contactId: contact.id } })) > 0) {
+    await tx.importRow.update({ where: { id: row.id }, data: { outcome: 'Skipped', outcomeCode: 'person_has_lead' } });
+    return null;
+  }
   let contactCreated = false;
   if (!contact && contactName) {
     const { firstName, lastName } = splitName(contactName);

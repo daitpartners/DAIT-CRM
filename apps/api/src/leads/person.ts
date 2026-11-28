@@ -1,5 +1,6 @@
 import type { Contact, Lead, Prisma } from '@prisma/client';
 import { CLOSED_STATUSES, defaultOutreachLanguage } from '@dait-crm/shared';
+import { audit } from '../audit.js';
 import { suppressed } from '../mailer/suppression.js';
 
 type Tx = Prisma.TransactionClient;
@@ -73,9 +74,12 @@ export async function createLeadForPerson(
 /**
  * Makes the lead's person a customer (`customer_since`, only when not set yet). A lead without a person but with a
  * business email and a company first gets its contact: that company's active contact with the address when it has no
- * lead of its own, else a new one named from the address. A company-only lead (no person, no email) makes none.
+ * lead of its own, else a new one named from the address (audited as created by `by.userId`; null = the system). A
+ * company-only lead (no person, no email) makes none.
  */
-export async function markCustomer(tx: Tx, lead: Pick<Lead, 'id' | 'contactId' | 'companyId' | 'businessEmail'>): Promise<void> {
+export async function markCustomer(
+  tx: Tx, lead: Pick<Lead, 'id' | 'contactId' | 'companyId' | 'businessEmail'>, by: { userId: number | null },
+): Promise<void> {
   let contactId = lead.contactId;
   const email = lead.businessEmail?.trim().toLowerCase();
   if (contactId === null && email && lead.companyId !== null) {
@@ -84,14 +88,19 @@ export async function markCustomer(tx: Tx, lead: Pick<Lead, 'id' | 'contactId' |
       orderBy: { id: 'asc' },
       select: { id: true },
     });
-    contactId = existing?.id ?? (await tx.contact.create({
-      data: {
-        companyId: lead.companyId, firstName: lead.businessEmail!.trim().split('@')[0], lastName: '', businessEmail: email,
-        // An address on the suppression list: unsubscribed from the start (as every new contact).
-        unsubscribedAt: (await suppressed(tx, [email])).size > 0 ? new Date() : null,
-      },
-      select: { id: true },
-    })).id;
+    if (existing) {
+      contactId = existing.id;
+    } else {
+      const created = await tx.contact.create({
+        data: {
+          companyId: lead.companyId, firstName: lead.businessEmail!.trim().split('@')[0], lastName: '', businessEmail: email,
+          // An address on the suppression list: unsubscribed from the start (as every new contact).
+          unsubscribedAt: (await suppressed(tx, [email])).size > 0 ? new Date() : null,
+        },
+      });
+      await audit(tx, { entityType: 'contact', entityId: created.id, action: 'create', userId: by.userId, after: created });
+      contactId = created.id;
+    }
     await tx.lead.update({ where: { id: lead.id }, data: { contactId } });
   }
   if (contactId === null) return;

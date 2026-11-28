@@ -59,6 +59,7 @@ export const PROBLEM_CODES = [
   'website_invalid', 'not_a_lead', 'unticked', 'already_in_crm', 'no_contact_left_out', 'import_error',
   'lead_not_found', 'company_not_found', 'company_mismatch', 'lead_archived', 'update_conflict', 'industry_unknown',
   'update_contact_differs', 'update_company_differs', 'update_ignored', 'update_verified', 'update_not_applied',
+  'update_person_has_lead', 'person_has_lead',
 ] as const;
 export type ProblemCode = (typeof PROBLEM_CODES)[number];
 /** An update row's id problems: the row is an error at import, never a new lead. */
@@ -79,9 +80,12 @@ export type RowProblem = {
  * `differs` the CRM holds another value; `unknown` an industry not on the CRM's list; `contact` / `company` the row names
  * another contact / company than the lead's (its contact / company fields are not applied); `invalid` an email or website
  * that is not one; `country` a country the CRM does not know; `ignored` a Company ID row (company fields only);
- * `verified` an empty field verified in the CRM; `not_applied` no record to put it on (inactive contact, no company).
+ * `verified` an empty field verified in the CRM; `not_applied` no record to put it on (inactive contact, no company);
+ * `person_has_lead` the person named already has their own lead (one lead per person: never linked to a second).
  */
-export const CONFLICT_REASONS = ['differs', 'unknown', 'contact', 'company', 'invalid', 'country', 'ignored', 'verified', 'not_applied'] as const;
+export const CONFLICT_REASONS = [
+  'differs', 'unknown', 'contact', 'company', 'invalid', 'country', 'ignored', 'verified', 'not_applied', 'person_has_lead',
+] as const;
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 /** An update row's value that was not applied; no `reason` = `differs`. */
 export type UpdateConflict = { field: ImportField; crm: string; file: string; reason?: ConflictReason };
@@ -102,6 +106,7 @@ export function conflictProblem(c: UpdateConflict): RowProblem {
     case 'ignored': return { ...base, code: 'update_ignored' };
     case 'verified': return { ...base, code: 'update_verified' };
     case 'not_applied': return { ...base, code: 'update_not_applied' };
+    case 'person_has_lead': return { ...base, code: 'update_person_has_lead' };
     default: return { ...base, code: 'update_conflict', crm: shown(c.crm) };
   }
 }
@@ -150,6 +155,8 @@ const PROBLEM_TEXT: Record<Lang, Record<ProblemCode, string>> = {
     update_ignored: '{field}: {value} not applied — a Company ID row updates company fields only',
     update_verified: '{field}: {value} not applied — the field is verified in the CRM',
     update_not_applied: '{field}: {value} not applied — update on the lead page if correct',
+    update_person_has_lead: '{field}: {value} not applied — this person already has their own lead',
+    person_has_lead: 'Left out: this person already has their own lead',
   },
   es: {
     company_missing: 'Añade el nombre de la empresa',
@@ -175,6 +182,8 @@ const PROBLEM_TEXT: Record<Lang, Record<ProblemCode, string>> = {
     update_ignored: '{field}: {value} no aplicado — una fila con ID de empresa solo actualiza campos de la empresa',
     update_verified: '{field}: {value} no aplicado — el campo está verificado en el CRM',
     update_not_applied: '{field}: {value} no aplicado — actualízalo en la página del lead si es correcto',
+    update_person_has_lead: '{field}: {value} no aplicado — esta persona ya tiene su propio lead',
+    person_has_lead: 'Excluida: esta persona ya tiene su propio lead',
   },
   fr: {
     company_missing: 'Ajoutez le nom de l’entreprise',
@@ -200,6 +209,8 @@ const PROBLEM_TEXT: Record<Lang, Record<ProblemCode, string>> = {
     update_ignored: '{field} : {value} non appliqué — une ligne avec ID d’entreprise ne met à jour que l’entreprise',
     update_verified: '{field} : {value} non appliqué — le champ est vérifié dans le CRM',
     update_not_applied: '{field} : {value} non appliqué — mettez à jour sur la page du lead si c’est correct',
+    update_person_has_lead: '{field} : {value} non appliqué — cette personne a déjà son propre lead',
+    person_has_lead: 'Exclue : cette personne a déjà son propre lead',
   },
 };
 

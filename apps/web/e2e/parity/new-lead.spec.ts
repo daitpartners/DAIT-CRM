@@ -49,16 +49,18 @@ test('new lead page: prototype cards in order, defaults, and a company preset fr
   // From the company profile: linked to Northwind, its primary contact chosen and its details filled in.
   const companies = (await (await page.request.get('/api/companies?q=Northwind')).json()) as { items: { id: number; number: string }[] };
   const northwind = companies.items.find((c) => c.number === 'CO-0318')!;
-  // Other specs may change Northwind's primary contact: expect whichever one is primary now.
-  const people = (await (await page.request.get(`/api/contacts?companyId=${northwind.id}&pageSize=100`)).json()) as {
+  // Other specs may change Northwind's primary contact or add people (each with a lead of their own): the picker offers
+  // people without a lead (one lead per person), the primary among them chosen, else none.
+  const people = (await (await page.request.get(`/api/contacts?companyId=${northwind.id}&pageSize=100&noLead=1`)).json()) as {
     items: { firstName: string; lastName: string; isPrimary: boolean; businessEmail: string | null }[];
   };
-  const primary = people.items.find((c) => c.isPrimary) ?? people.items[0]!;
+  const primary = people.items.find((c) => c.isPrimary) ?? people.items[0];
   await page.goto(`/leads/new?company=${northwind.id}`);
   await expect(form.getByLabel('Company name')).toHaveValue('Northwind Logistics');
   await expect(form.getByRole('combobox', { name: 'Company (existing record)' })).toHaveValue(/^CO-0318 · Northwind Logistics/);
-  await expect(form.getByLabel('Contact person').locator('option:checked')).toHaveText(new RegExp(`^${primary.firstName} ${primary.lastName} · `));
-  await expect(form.getByLabel('Business email')).toHaveValue(primary.businessEmail ?? '');
+  await expect(form.getByLabel('Contact person').locator('option:checked'))
+    .toHaveText(primary ? new RegExp(`^${primary.firstName} ${primary.lastName} · `) : '— none yet —');
+  await expect(form.getByLabel('Business email')).toHaveValue(primary?.businessEmail ?? '');
   await expect(form.getByText(/Linked to existing company CO-0318/)).toBeVisible();
   const preview = page.getByRole('region', { name: 'Linked company preview' });
   await expect(preview.getByRole('link', { name: /Northwind Logistics/ })).toBeVisible();

@@ -12,6 +12,8 @@
  * - the same checks as a new row: an invalid email / website and a country the CRM does not know are not applied;
  * - a row naming another contact (or company) than the lead's applies none of that contact's (company's) fields: a
  *   sorted or shifted Excel row never fills a blank with another person's data;
+ * - a row naming a person of the company who already has their own lead links nothing (one lead per person): reported
+ *   for that row (`person_has_lead`), none of that person's fields applied;
  * - an unknown, not-visible or archived Lead ID / Company ID, or a Company ID that is not the lead's company → the row is
  *   an error, never a new lead. The read-only columns of the download (Status, Assigned to, …) are never read.
  *
@@ -196,10 +198,13 @@ const LEAD_ONLY_FIELDS: readonly ImportField[] = ['contactName', 'designation', 
  * another company (or contact) than the lead's applies none of that company's (contact's) fields. Then per field, the
  * value the download shows is the first non-blank target; the same → nothing; blank → every blank, unverified target is
  * filled with the valid value (an invalid email / website or an unknown country is not applied); another → a conflict.
- * `found` = the company's contact with the row's email / name, when the lead has no contact (linked, not duplicated).
+ * `found` = the company's contact with the row's email / name, when the lead has no contact (linked, not duplicated);
+ * `foundHasLead` = that person already has a lead of their own: one lead per person, so nothing of it is linked or
+ * applied and the row reports it.
  */
 export function planUpdate(
-  f: RowFields, r: UpdateRecords, ctx: { knownCountries: readonly string[]; industries: readonly string[]; found?: Contact | null },
+  f: RowFields, r: UpdateRecords,
+  ctx: { knownCountries: readonly string[]; industries: readonly string[]; found?: Contact | null; foundHasLead?: boolean },
 ): UpdatePlan {
   const known = ctx.knownCountries;
   const fills: PlannedFill[] = [];
@@ -253,6 +258,9 @@ export function planUpdate(
         contactDiffers = true;
       } else if (!ctx.found.isActive) {
         report('contactName', fileName, 'not_applied');
+        contactDiffers = true;
+      } else if (ctx.foundHasLead) {
+        report('contactName', fileName, 'person_has_lead');
         contactDiffers = true;
       } else {
         contact = { link: ctx.found };
@@ -399,6 +407,11 @@ async function foundFor(db: Db, f: RowFields, r: UpdateRecords): Promise<Contact
   return contactOnCompany(db, r.company.id, clean(f.email), clean(f.contactName));
 }
 
+/** The person already has a lead of their own (one lead per person). */
+async function hasOwnLead(db: Db, contactId: number): Promise<boolean> {
+  return (await db.lead.count({ where: { contactId } })) > 0;
+}
+
 /** Writes a plan's fills onto in-memory records (step-4 preview: a later row of the file sees an earlier row's fills). */
 function applyInMemory(r: UpdateRecords, plan: UpdatePlan): void {
   for (const p of plan.fills) {
@@ -432,6 +445,8 @@ export async function previewUpdates(
   const industries = await industryValues(db);
   const companies = new Map<number, Company | null>();
   const leads = new Map<number, { lead: Lead; contact: Contact | null }>();
+  // People an earlier row of the file links to its lead: they have a lead by the time a later row comes.
+  const linked = new Set<number>();
   const out: (UpdatePreview | null)[] = [];
   for (const [i, t] of targets.entries()) {
     if (t?.kind !== 'update') {
@@ -454,7 +469,10 @@ export async function previewUpdates(
       out.push(null);
       continue;
     }
-    const plan = planUpdate(rows[i]!, r, { knownCountries: known, industries, found: await foundFor(db, rows[i]!, r) });
+    const found = await foundFor(db, rows[i]!, r);
+    const foundHasLead = !!found && (linked.has(found.id) || await hasOwnLead(db, found.id));
+    const plan = planUpdate(rows[i]!, r, { knownCountries: known, industries, found, foundHasLead });
+    if (plan.contact && 'link' in plan.contact) linked.add(plan.contact.link.id);
     applyInMemory(r, plan);
     if (r.lead) leads.set(r.lead.id, { lead: r.lead, contact: r.contact });
     out.push({ fields: filledFieldCount(plan), conflicts: plan.conflicts, leadId: t.leadId });
@@ -518,7 +536,9 @@ export async function applyUpdate(
     await lockLate(found.id);
     found = await tx.contact.findUniqueOrThrow({ where: { id: found.id } });
   }
-  const plan = planUpdate(fields, r, { knownCountries: ctx.knownCountries, industries: await industryValues(tx), found });
+  // Read under the person's lock: a concurrent row linking them waits for it, then sees their lead.
+  const foundHasLead = !!found && await hasOwnLead(tx, found.id);
+  const plan = planUpdate(fields, r, { knownCountries: ctx.knownCountries, industries: await industryValues(tx), found, foundHasLead });
   const source = importSource(batchNumber);
   const filled: UpdateFill[] = [];
   let createdContact: RowChanges['createdContact'] = null;

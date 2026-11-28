@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
-import { Prisma } from '@prisma/client';
+import { Prisma, type Contact } from '@prisma/client';
 import {
   ContactCreate, ContactDuplicateCheck, ContactListQuery, ContactMove, ContactUpdate,
   normalisePhone, pageArgs, type ContactCandidate,
@@ -14,6 +14,9 @@ import { contactProfile, contactSummary, contactSummaryInclude } from '../compan
 import { findContactMatches } from '../companies/match.js';
 import { assertLookupValue } from '../companies/lookups.js';
 import { StaleError, isNotFound, isUniqueViolation } from '../prismaErrors.js';
+import { createLeadForPerson } from '../leads/person.js';
+import { assertLeadVisible } from '../leads/visibility.js';
+import { syncFollowUpTask } from '../leads/service.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -45,6 +48,44 @@ async function clearPrimary(tx: Tx, companyId: number, userId: number): Promise<
   });
 }
 
+/**
+ * Gives the lead (no person yet) to the person just added: the timeline line and the audit entry, Do not email when the
+ * person is unsubscribed from the start. False when another transaction gave the lead a person meanwhile.
+ */
+async function linkNewPerson(tx: Tx, leadId: number, contact: Contact, userId: number): Promise<boolean> {
+  // `contactId: null` in the where: a lead given a person meanwhile is left alone (count 0).
+  const { count } = await tx.lead.updateMany({
+    where: { id: leadId, contactId: null },
+    data: { contactId: contact.id, ...(contact.unsubscribedAt ? { doNotEmail: true } : {}) },
+  });
+  if (count === 0) return false;
+  const name = `${contact.firstName} ${contact.lastName}`.trim();
+  await tx.leadActivity.create({ data: { leadId, activityType: 'assign', title: `Contact switched to ${name}`, byUserId: userId } });
+  await audit(tx, { entityType: 'lead', entityId: leadId, action: 'update', userId, before: { contactId: null }, after: { contactId: contact.id } });
+  return true;
+}
+
+/**
+ * One lead per person (28 Nov 2026): the lead of a person just added. The lead they were added for (`forLeadId`,
+ * checked by the caller); else a lead of their company with their address and no person yet (linked, never
+ * duplicated); else a new lead copying the company's main lead (owner, type, language…), status New, created by
+ * `userId`. Audited either way. Returns the lead's id.
+ */
+async function leadForNewPerson(tx: Tx, contact: Contact, userId: number, forLeadId?: number): Promise<number> {
+  if (forLeadId !== undefined && await linkNewPerson(tx, forLeadId, contact, userId)) return forLeadId;
+  const email = contact.businessEmail?.trim();
+  const waiting = email
+    ? await tx.lead.findFirst({
+      where: { companyId: contact.companyId, contactId: null, businessEmail: { equals: email, mode: 'insensitive' } },
+      orderBy: { id: 'asc' }, select: { id: true },
+    })
+    : null;
+  if (waiting && await linkNewPerson(tx, waiting.id, contact, userId)) return waiting.id;
+  const lead = await createLeadForPerson(tx, contact, { createdById: userId });
+  await audit(tx, { entityType: 'lead', entityId: lead.id, action: 'create', userId, after: lead });
+  return lead.id;
+}
+
 export const contactRoutes: FastifyPluginAsync = async (app) => {
   app.get('/contacts', { preHandler: [requireUser] }, async (request) => {
     const query = parseQuery(ContactListQuery, request.query);
@@ -53,6 +94,9 @@ export const contactRoutes: FastifyPluginAsync = async (app) => {
     if (!query.inactive) and.push({ isActive: true });
     if (query.companyId !== undefined) and.push({ companyId: query.companyId });
     if (query.contactType) and.push({ contactType: query.contactType });
+    // One lead per person: pickers for a lead's person offer only people without a lead (or that lead's own person).
+    if (query.freeForLead !== undefined) and.push({ OR: [{ leads: { none: {} } }, { leads: { some: { id: query.freeForLead } } }] });
+    if (query.noLead) and.push({ leads: { none: {} } });
     if (query.q) {
       const contains = { contains: query.q, mode: 'insensitive' as const };
       and.push({
@@ -85,13 +129,21 @@ export const contactRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/contacts', { preHandler: [requireRight('manage_companies')] }, async (request, reply) => {
-    const body = parseBody(ContactCreate, request.body);
+    const { forLeadId, ...body } = parseBody(ContactCreate, request.body);
     const user = request.user!;
     try {
       const created = await prisma.$transaction(async (tx) => {
         const company = await assertCompanyVisible(tx, user, body.companyId);
         if (company.status === 'Closed') throw new CompanyInactiveError();
         await assertLookupValue(tx, 'contact_type', body.contactType, 'contactType');
+        if (forLeadId !== undefined) {
+          // The lead first (lock order: leads, then contacts): a lead of this company the user sees, with no person yet.
+          await tx.$queryRaw`SELECT id FROM leads WHERE id = ${forLeadId} FOR UPDATE`;
+          const lead = await assertLeadVisible(tx, user, forLeadId);
+          if (lead.companyId !== company.id || lead.contactId !== null) {
+            throw new ValidationError([{ path: ['forLeadId'], message: 'The lead must be a lead of this company without a contact person' }]);
+          }
+        }
         const hasPrimary = (await tx.contact.count({ where: { companyId: company.id, isPrimary: true } })) > 0;
         // The first (active) contact of a company is always its primary.
         const isPrimary = !hasPrimary || body.isPrimary;
@@ -106,9 +158,9 @@ export const contactRoutes: FastifyPluginAsync = async (app) => {
           include: contactSummaryInclude,
         });
         await audit(tx, { entityType: 'contact', entityId: row.id, action: 'create', userId: user.id, after: columns(row) });
-        return row;
+        return { row, leadId: await leadForNewPerson(tx, row, user.id, forLeadId) };
       });
-      return reply.code(201).send(contactSummary(created));
+      return reply.code(201).send({ ...contactSummary(created.row), leadId: created.leadId });
     } catch (e) {
       if (e instanceof CompanyInactiveError) return reply.code(409).send({ error: 'company_inactive' });
       // A concurrent primary change for the same company tripped the one-primary index.
@@ -170,8 +222,8 @@ export const contactRoutes: FastifyPluginAsync = async (app) => {
   /**
    * Moves a contact to another visible, not-Closed company. A primary contact stops being primary
    * at its old company (which may be left without one); at the new company it becomes primary only
-   * if that company has none. Leads of other companies that pointed at the contact lose it, each
-   * with a note on its timeline.
+   * if that company has none. The person's lead (one lead per person) moves with them (company and company name),
+   * with a note on its timeline; a Won lead stays where the deal happened, keeping its person, with a note.
    */
   app.post<{ Params: { id: string } }>('/contacts/:id/move', { preHandler: [requireRight('manage_companies')] }, async (request, reply) => {
     const body = parseBody(ContactMove, request.body);
@@ -201,20 +253,28 @@ export const contactRoutes: FastifyPluginAsync = async (app) => {
           before: { companyId: before.companyId, isPrimary: before.isPrimary },
           after: { companyId: target.id, isPrimary },
         });
-        const leads = await tx.lead.findMany({
-          where: { contactId: id, OR: [{ companyId: null }, { companyId: { not: target.id } }] },
-          select: { id: true },
-        });
-        if (leads.length > 0) {
-          const ids = leads.map((l) => l.id);
-          await tx.lead.updateMany({ where: { id: { in: ids } }, data: { contactId: null } });
-          await tx.leadActivity.createMany({
-            data: ids.map((leadId) => ({ leadId, activityType: 'note', title: `Contact moved to ${target.name}`, byUserId: user.id })),
-          });
-          for (const leadId of ids) {
+        // The person's lead (locked above; leads_contact_id_unique: at most one).
+        const lead = await tx.lead.findFirst({ where: { contactId: id } });
+        if (lead && lead.companyId !== target.id) {
+          if (lead.status === 'Won') {
+            await tx.leadActivity.create({
+              data: {
+                leadId: lead.id, activityType: 'note', title: `Contact moved to ${target.name}`,
+                body: `The lead is Won, so it stays at ${lead.companyName}.`, byUserId: user.id,
+              },
+            });
+          } else {
+            const movedLead = await tx.lead.update({ where: { id: lead.id }, data: { companyId: target.id, companyName: target.name } });
+            const name = `${before.firstName} ${before.lastName}`.trim();
+            await tx.leadActivity.create({
+              data: { leadId: lead.id, activityType: 'note', title: `Moved with ${name} to ${target.name}`, byUserId: user.id },
+            });
+            // The follow-up task's title carries the company name.
+            await syncFollowUpTask(tx, movedLead);
             await audit(tx, {
-              entityType: 'lead', entityId: leadId, action: 'update', userId: user.id,
-              before: { contactId: id }, after: { contactId: null },
+              entityType: 'lead', entityId: lead.id, action: 'update', userId: user.id,
+              before: { companyId: lead.companyId, companyName: lead.companyName },
+              after: { companyId: target.id, companyName: target.name },
             });
           }
         }

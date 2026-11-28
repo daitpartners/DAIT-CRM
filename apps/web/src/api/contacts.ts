@@ -54,6 +54,10 @@ export type ContactListQuery = {
   contactType?: string;
   /** '1' = include deactivated contacts (pickers leave this out: active contacts only). */
   inactive?: '1';
+  /** A lead id: only people without a lead of their own, or whose lead it is (Switch contact; one lead per person). */
+  freeForLead?: number;
+  /** '1' = only people without a lead of their own (a new lead's contact person; one lead per person). */
+  noLead?: '1';
 };
 
 export type ContactPage = { items: ContactSummary[]; total: number; page: number; pageSize: number };
@@ -125,24 +129,28 @@ export function useContactDuplicateCheck(input: ContactDuplicateInput, enabled: 
   });
 }
 
-/** Create (no `id`) or update a contact; refreshes contact lists and the company (primary contact, count). */
+/**
+ * Create (no `id`) or update a contact; refreshes contact lists, the company (primary contact, count) and leads (adding a
+ * person creates or links their lead: the create response carries its `leadId`).
+ */
 export function useSaveContact() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { id?: number; body: ContactCreate | ContactUpdate }) =>
       v.id
         ? api<ContactSummary>(`/api/contacts/${v.id}`, { method: 'PATCH', body: v.body })
-        : api<ContactSummary>('/api/contacts', { method: 'POST', body: v.body }),
+        : api<ContactSummary & { leadId: number }>('/api/contacts', { method: 'POST', body: v.body }),
     onSuccess: async () => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: keys.contactsAll }),
         qc.invalidateQueries({ queryKey: keys.companiesAll }),
+        qc.invalidateQueries({ queryKey: keys.leadsAll }),
       ]);
     },
   });
 }
 
-/** Move a contact to another company; refreshes contacts, companies and leads (a lead may lose the contact). */
+/** Move a contact to another company; refreshes contacts, companies and leads (the person's lead may move too). */
 export function useMoveContact() {
   const qc = useQueryClient();
   return useMutation({

@@ -41,6 +41,9 @@ const NOT_PLANNED: Prisma.LeadActivityWhereInput = { OR: [{ relatedType: null },
 /* ------------------------------------------------------------------ errors */
 
 /** RuleError codes answered with 409; `forbidden` is a 403; every other rule refusal is a 400. */
+/** Switch contact: the person already has a lead of their own (one lead per person); 422 on `contactId`. */
+class PersonHasLeadError extends Error {}
+
 const CONFLICT_CODES = new Set(['stale', 'company_inactive', 'already_assigned', 'company_already_linked', 'address_suppressed']);
 
 /** Maps a business-rule / concurrency error to its HTTP reply; anything else is rethrown. */
@@ -474,9 +477,9 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
     return guard(reply, async () => {
       await prisma.$transaction(async (tx) => {
         const { lead } = await lockFresh(tx, user, id, body.updatedAt);
-        // Ticking sets this lead's own flag and stamps the contact (keeping an earlier date); unticking clears both, so
-        // a contact unsubscribed through another lead can be emailed from this one again. Nothing to do when both
-        // already match. The contact row is locked: two of its leads changed at once both see the other's change.
+        // Ticking sets this lead's own flag and stamps the contact (keeping an earlier date); unticking clears both.
+        // Nothing to do when both already match. The contact row is locked after the lead (the lock order moving a
+        // contact uses too).
         if (lead.contactId) await tx.$queryRaw`SELECT id FROM contacts WHERE id = ${lead.contactId} FOR UPDATE`;
         const contact = lead.contactId
           ? await tx.contact.findUnique({ where: { id: lead.contactId }, select: { unsubscribedAt: true, businessEmail: true } }) : null;
@@ -600,38 +603,54 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
+  /**
+   * Switch contact: an active contact of the lead's company, or none. One lead per person: a person who already has a
+   * lead of their own is refused with 422 on `contactId` (the person is locked after the lead, so two leads switching
+   * to the same person at once cannot both take them).
+   */
   app.post<{ Params: { id: string } }>('/leads/:id/contact', { preHandler: [requireRight('manage_leads')] }, async (request, reply) => {
     const body = parseBody(SwitchContact, request.body);
     const user = request.user!;
     const id = leadId(request.params.id);
-    return guard(reply, async () => {
-      await prisma.$transaction(async (tx) => {
-        const { before } = await lockFresh(tx, user, id, body.updatedAt);
-        let title = 'Contact cleared';
-        if (body.contactId !== null) {
-          const contact = before.companyId === null
-            ? null
-            : await tx.contact.findFirst({ where: { id: body.contactId, companyId: before.companyId, isActive: true } });
-          if (!contact) {
-            throw new ValidationError([{ path: ['contactId'], message: 'Contact must be an active contact of the lead\'s company' }]);
+    try {
+      return await guard(reply, async () => {
+        await prisma.$transaction(async (tx) => {
+          const { before } = await lockFresh(tx, user, id, body.updatedAt);
+          let title = 'Contact cleared';
+          if (body.contactId !== null) {
+            const contact = before.companyId === null
+              ? null
+              : await tx.contact.findFirst({ where: { id: body.contactId, companyId: before.companyId, isActive: true } });
+            if (!contact) {
+              throw new ValidationError([{ path: ['contactId'], message: 'Contact must be an active contact of the lead\'s company' }]);
+            }
+            title = `Contact switched to ${`${contact.firstName} ${contact.lastName}`.trim()}`;
           }
-          title = `Contact switched to ${`${contact.firstName} ${contact.lastName}`.trim()}`;
-        }
-        if (before.contactId === body.contactId) return;
-        // A contact whose address is on the suppression list: the lead becomes Do not email and the contact unsubscribed.
-        const next = body.contactId === null ? null
-          : await tx.contact.findUnique({ where: { id: body.contactId }, select: { businessEmail: true, unsubscribedAt: true } });
-        const listed = !!next && (await suppressed(tx, [next.businessEmail])).size > 0;
-        await tx.lead.update({ where: { id }, data: { contactId: body.contactId, ...(listed ? { doNotEmail: true } : {}) } });
-        if (listed && !next.unsubscribedAt) await tx.contact.update({ where: { id: body.contactId! }, data: { unsubscribedAt: new Date() } });
-        await tx.leadActivity.create({ data: { leadId: id, activityType: 'assign', title, byUserId: user.id } });
-        await audit(tx, {
-          entityType: 'lead', entityId: id, action: 'update', userId: user.id,
-          before: { contactId: before.contactId }, after: { contactId: body.contactId },
+          if (before.contactId === body.contactId) return;
+          if (body.contactId !== null) {
+            await tx.$queryRaw`SELECT id FROM contacts WHERE id = ${body.contactId} FOR UPDATE`;
+            if (await tx.lead.count({ where: { contactId: body.contactId, id: { not: id } } }) > 0) throw new PersonHasLeadError();
+          }
+          // A contact whose address is on the suppression list: the lead becomes Do not email and the contact unsubscribed.
+          const next = body.contactId === null ? null
+            : await tx.contact.findUnique({ where: { id: body.contactId }, select: { businessEmail: true, unsubscribedAt: true } });
+          const listed = !!next && (await suppressed(tx, [next.businessEmail])).size > 0;
+          await tx.lead.update({ where: { id }, data: { contactId: body.contactId, ...(listed ? { doNotEmail: true } : {}) } });
+          if (listed && !next.unsubscribedAt) await tx.contact.update({ where: { id: body.contactId! }, data: { unsubscribedAt: new Date() } });
+          await tx.leadActivity.create({ data: { leadId: id, activityType: 'assign', title, byUserId: user.id } });
+          await audit(tx, {
+            entityType: 'lead', entityId: id, action: 'update', userId: user.id,
+            before: { contactId: before.contactId }, after: { contactId: body.contactId },
+          });
         });
+        return detailOf(prisma, id, user);
       });
-      return detailOf(prisma, id, user);
-    });
+    } catch (e) {
+      if (e instanceof PersonHasLeadError) {
+        return reply.code(422).send({ error: 'validation', issues: [{ path: ['contactId'], message: 'This person already has a lead' }] });
+      }
+      throw e;
+    }
   });
 
   /**

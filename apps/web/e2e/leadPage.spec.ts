@@ -15,11 +15,14 @@ function inDays(days: number): string {
 }
 
 /** Opens a lead from the leads list by company name (the page's title is the lead number). */
+/** Opens the company's first (seeded) lead: people added to the company in other specs have leads of their own. */
 async function openLead(page: Page, company: string) {
   await page.goto('/leads');
-  const row = page.getByRole('row').filter({ hasText: company }).first();
-  const number = (await row.getByRole('link', { name: /^LD-\d+$/ }).first().textContent())!.trim();
-  await row.getByRole('link').first().click();
+  const rows = page.getByRole('row').filter({ hasText: company });
+  await expect(rows.first()).toBeVisible();
+  const numbers = (await rows.getByRole('link', { name: /^LD-\d+$/ }).allTextContents()).map((n) => n.trim());
+  const number = numbers.sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)))[0]!;
+  await page.getByRole('link', { name: number, exact: true }).first().click();
   await expect(page.getByRole('heading', { name: number, level: 1 })).toBeVisible();
 }
 

@@ -133,7 +133,7 @@ export async function applyStatusChange(
     await tx.leadActivity.create({
       data: { leadId: lead.id, activityType: 'status', title: 'Converted to client', body, byUserId: by.userId },
     });
-    await markCustomer(tx, updated);
+    await markCustomer(tx, updated, by);
     if (updated.contactId === null) updated = await tx.lead.findUniqueOrThrow({ where: { id: lead.id } });
   }
 
@@ -294,10 +294,11 @@ export type CreatedLead = { lead: Lead; createdCompanyId: number | null; created
 
 /**
  * Creates a lead: resolves its company (link → automatic match → new company with a primary
- * contact), picks the contact (given, else the company's primary when it has no lead of its own; inactive contacts
- * never), assigns it (given assignee, else the allocation rule for its country), and writes the "Lead created" activity and the
+ * contact), picks the contact (given, never one who already has a lead; else the company's primary when it has no lead of
+ * its own; inactive contacts never), assigns it (given assignee, else the allocation rule for its country), and writes the "Lead created" activity and the
  * follow-up task. With `createCompany: false`, or a review (possible) match, and no link or automatic
- * match the lead has no company (`companyId` null) until resolved. Runs inside the caller's transaction.
+ * match the lead has no company (`companyId` null) until resolved. A lead created as Won makes its person a customer
+ * (`markCustomer`). Runs inside the caller's transaction.
  */
 export async function createLeadWithCompany(
   tx: Tx, input: LeadCreate & LeadCreateExtras, user: AuthUser, opts: CreateLeadOptions = {},
@@ -309,6 +310,10 @@ export async function createLeadWithCompany(
   if (input.contactId !== undefined) {
     const ok = companyId !== null && (await tx.contact.count({ where: { id: input.contactId, companyId, isActive: true } })) > 0;
     if (!ok) throw new ValidationError([{ path: ['contactId'], message: 'Contact must be an active contact of the company' }]);
+    // One lead per person (leads_contact_id_unique): a person who already has a lead is refused, not a unique violation.
+    if (await tx.lead.count({ where: { contactId: input.contactId } }) > 0) {
+      throw new ValidationError([{ path: ['contactId'], message: 'This person already has a lead' }]);
+    }
     contactId = input.contactId;
   } else if (companyId !== null && !opts.noDefaultContact) {
     // One lead per person: a primary contact who already has a lead is not taken.
@@ -358,6 +363,11 @@ export async function createLeadWithCompany(
     if (pick && active) current = await recordAssignment(tx, current, pick.userId, { userId: null, ruleId: pick.ruleId, isNew: true, quiet: opts.quiet });
   }
   await syncFollowUpTask(tx, current);
+  // A lead created as Won makes its person a customer at once (as a change to Won does).
+  if (current.status === 'Won') {
+    await markCustomer(tx, current, { userId: user.id });
+    if (current.contactId === null) current = await tx.lead.findUniqueOrThrow({ where: { id: current.id } });
+  }
   return { lead: current, createdCompanyId, createdContactId };
 }
 

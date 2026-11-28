@@ -8,14 +8,20 @@ import { errorText } from '../../i18n/labels';
 import { useT } from '../../i18n/useT';
 import { useActionError } from './staleToast';
 
-/** Choose the lead's contact person among the company's active contacts (or none). */
+/**
+ * Choose the lead's contact person among the company's active contacts without a lead of their own, or this lead's
+ * person (one lead per person), or none.
+ */
 export function SwitchContactModal({ lead, onClose }: { lead: LeadFull; onClose: () => void }) {
   const t = useT();
   const toast = useToast();
   const onFail = useActionError();
   const action = useLeadAction();
   const companyId = lead.companyId ?? undefined;
-  const { data, isPending } = useContacts({ companyId, page: 1, pageSize: 100, sort: 'lastName', dir: 'asc' }, companyId !== undefined);
+  const { data, isPending } = useContacts(
+    { companyId, freeForLead: lead.id, page: 1, pageSize: 100, sort: 'lastName', dir: 'asc' },
+    companyId !== undefined,
+  );
   const [value, setValue] = useState(lead.contactId ? String(lead.contactId) : '');
   const [problem, setProblem] = useState<string | null>(null);
 

@@ -208,12 +208,13 @@ describe('contacts API', () => {
     expect(promote.json()).toEqual({ error: 'contact_inactive' });
     expect(await primaries(co.id)).toEqual([{ id: a.id }]);
 
-    // A lead on the company takes the primary, never the inactive contact; an explicit inactive contact is refused.
+    // A new lead on the company never takes the inactive contact, nor the primary (who has their own lead since being
+    // added: one lead per person); an explicit inactive contact is refused.
     const leadBody = { companyName: co.name, country: 'India', leadSource: 'Manual Entry', linkCompanyId: co.id };
     expect((await req('POST', '/api/leads', admin.cookie, { ...leadBody, contactId: b.id })).statusCode).toBe(400);
     const lead = await req('POST', '/api/leads', admin.cookie, leadBody);
     expect(lead.statusCode).toBe(201);
-    expect((await prisma.lead.findUniqueOrThrow({ where: { id: lead.json().id } })).contactId).toBe(a.id);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: lead.json().id } })).contactId).toBeNull();
 
     // The last active contact may be deactivated: the company is left without a primary,
     // and reactivating a contact on a company without a primary makes it primary again.
@@ -232,7 +233,6 @@ describe('contacts API', () => {
     const to = await makeCompany({ name: 'To Co' });
     const a = (await req('POST', '/api/contacts', admin.cookie, { companyId: from.id, firstName: 'Asha', lastName: 'Rao' })).json();
     const t = (await req('POST', '/api/contacts', admin.cookie, { companyId: to.id, firstName: 'Tara', lastName: 'Lee' })).json();
-    const oldLead = await makeLead({ companyId: from.id, contactId: a.id });
 
     const stale = await req('POST', `/api/contacts/${a.id}/move`, admin.cookie, { companyId: to.id, updatedAt: '2020-01-01T00:00:00.000Z' });
     expect(stale.statusCode).toBe(409);
@@ -244,25 +244,118 @@ describe('contacts API', () => {
     expect(await primaries(to.id)).toEqual([{ id: t.id }]);
     expect(await primaries(from.id)).toEqual([]);
 
-    // A lead of another company loses the contact, with a note.
-    expect((await prisma.lead.findUniqueOrThrow({ where: { id: oldLead.id } })).contactId).toBeNull();
-    const note = await prisma.leadActivity.findFirstOrThrow({ where: { leadId: oldLead.id } });
-    expect(note).toMatchObject({ activityType: 'note', title: 'Contact moved to To Co', byUserId: admin.user.id });
-
     const log = await prisma.auditLog.findFirstOrThrow({
       where: { entityType: 'contact', action: 'update', entityId: String(a.id) }, orderBy: { id: 'desc' },
     });
     expect(log.before).toMatchObject({ companyId: from.id });
     expect(log.after).toMatchObject({ companyId: to.id });
 
-    // Moving to a company without a primary makes it the primary there; a lead of the new company keeps the contact.
+    // Moving to a company without a primary makes it the primary there.
     const empty = await makeCompany({ name: 'Empty Co' });
-    const stayLead = await makeLead({ companyId: empty.id, contactId: a.id });
     const again = await req('POST', `/api/contacts/${a.id}/move`, admin.cookie, { companyId: empty.id, updatedAt: res.json().updatedAt });
     expect(again.statusCode).toBe(200);
     expect(again.json().isPrimary).toBe(true);
-    expect((await prisma.lead.findUniqueOrThrow({ where: { id: stayLead.id } })).contactId).toBe(a.id);
-    expect(await prisma.leadActivity.count({ where: { leadId: stayLead.id } })).toBe(0);
+  });
+
+  it('adding a contact creates their lead, owned by the company lead\'s owner, created by the user', async () => {
+    const admin = await as('ADMINISTRATOR');
+    const carlos = await makeUser({ name: 'Carlos' });
+    const kpmg = await makeCompany({ name: 'KPMG', country: 'United States' });
+    const amanda = await makeContact({ companyId: kpmg.id, firstName: 'Amanda' });
+    const main = await makeLead({
+      companyId: kpmg.id, companyName: 'KPMG', contactId: amanda.id, country: 'United States', leadType: 'Prospect',
+      outreachLanguage: 'en', status: 'Not Contacted', assignedToId: carlos.id,
+    });
+    const res = await req('POST', '/api/contacts', admin.cookie, {
+      companyId: kpmg.id, firstName: 'Elaine', lastName: 'Park', businessEmail: 'elaine@kpmg.com',
+    });
+    expect(res.statusCode).toBe(201);
+    const leadId = res.json().leadId as number;
+    expect(leadId).toEqual(expect.any(Number));
+    expect(leadId).not.toBe(main.id);
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect(lead).toMatchObject({
+      contactId: res.json().id, companyId: kpmg.id, companyName: 'KPMG', assignedToId: carlos.id, status: 'New',
+      leadType: 'Prospect', businessEmail: 'elaine@kpmg.com', createdById: admin.user.id,
+    });
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { entityType: 'lead', action: 'create', entityId: String(leadId) } });
+    expect(log.userId).toBe(admin.user.id);
+
+    // A company with no lead yet: the person's lead comes from the company alone.
+    const bare = await makeCompany({ name: 'Bare Co' });
+    const first = await req('POST', '/api/contacts', admin.cookie, { companyId: bare.id, firstName: 'Bo', lastName: 'Li' });
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: first.json().leadId } })).toMatchObject({
+      companyId: bare.id, companyName: 'Bare Co', contactId: first.json().id, assignedToId: null, createdById: admin.user.id,
+    });
+  });
+
+  it('adding a contact whose email is a lead\'s business email at that company links that lead instead of making a second', async () => {
+    const admin = await as('ADMINISTRATOR');
+    const co = await makeCompany({ name: 'Acme' });
+    const other = await makeCompany({ name: 'Elsewhere' });
+    // Same address on another company's lead: not this person's lead.
+    await makeLead({ companyId: other.id, contactId: null, businessEmail: 'sam@acme.com' });
+    const lead = await makeLead({ companyId: co.id, contactId: null, businessEmail: 'Sam@Acme.com' });
+    const res = await req('POST', '/api/contacts', admin.cookie, { companyId: co.id, firstName: 'Sam', lastName: 'Lee', businessEmail: 'sam@acme.com' });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().leadId).toBe(lead.id);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).contactId).toBe(res.json().id);
+    expect(await prisma.lead.count({ where: { companyId: co.id } })).toBe(1);
+    const act = await prisma.leadActivity.findFirstOrThrow({ where: { leadId: lead.id } });
+    expect(act).toMatchObject({ title: 'Contact switched to Sam Lee', byUserId: admin.user.id });
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { entityType: 'lead', action: 'update', entityId: String(lead.id) } });
+    expect(log.after).toMatchObject({ contactId: res.json().id });
+  });
+
+  it('a person added for a lead without one (lead page) becomes that lead\'s person, not a second lead', async () => {
+    const admin = await as('ADMINISTRATOR');
+    const co = await makeCompany({ name: 'Acme' });
+    const lead = await makeLead({ companyId: co.id, contactId: null });
+    const res = await req('POST', '/api/contacts', admin.cookie, { companyId: co.id, firstName: 'Ana', lastName: 'Diaz', forLeadId: lead.id });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().leadId).toBe(lead.id);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).contactId).toBe(res.json().id);
+    expect(await prisma.lead.count({ where: { companyId: co.id } })).toBe(1);
+    // A lead that already has its person, or of another company: refused, nothing created.
+    const again = await req('POST', '/api/contacts', admin.cookie, { companyId: co.id, firstName: 'Bo', lastName: 'Li', forLeadId: lead.id });
+    expect(again.statusCode).toBe(400);
+    expect(again.json().issues).toEqual([{ path: ['forLeadId'], message: 'The lead must be a lead of this company without a contact person' }]);
+    const elsewhere = await makeLead({ contactId: null });
+    expect((await req('POST', '/api/contacts', admin.cookie, { companyId: co.id, firstName: 'Bo', lastName: 'Li', forLeadId: elsewhere.id })).statusCode).toBe(400);
+    expect(await prisma.contact.count({ where: { firstName: 'Bo' } })).toBe(0);
+  });
+
+  it('moving a person moves their open lead with them', async () => {
+    const admin = await as('ADMINISTRATOR');
+    const from = await makeCompany({ name: 'From Co' });
+    const to = await makeCompany({ name: 'To Co' });
+    const person = await makeContact({ companyId: from.id, firstName: 'Asha', lastName: 'Rao' });
+    const lead = await makeLead({ companyId: from.id, companyName: 'From Co', contactId: person.id, status: 'Contacted' });
+    const res = await req('POST', `/api/contacts/${person.id}/move`, admin.cookie, { companyId: to.id, updatedAt: person.updatedAt.toISOString() });
+    expect(res.statusCode).toBe(200);
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).toMatchObject({
+      companyId: to.id, companyName: 'To Co', contactId: person.id,
+    });
+    const note = await prisma.leadActivity.findFirstOrThrow({ where: { leadId: lead.id } });
+    expect(note).toMatchObject({ activityType: 'note', title: 'Moved with Asha Rao to To Co', byUserId: admin.user.id });
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { entityType: 'lead', action: 'update', entityId: String(lead.id) } });
+    expect(log.before).toMatchObject({ companyId: from.id, companyName: 'From Co' });
+    expect(log.after).toMatchObject({ companyId: to.id, companyName: 'To Co' });
+  });
+
+  it('moving a person whose lead is Won keeps the lead where it was', async () => {
+    const admin = await as('ADMINISTRATOR');
+    const from = await makeCompany({ name: 'From Co' });
+    const to = await makeCompany({ name: 'To Co' });
+    const person = await makeContact({ companyId: from.id, firstName: 'Asha', lastName: 'Rao' });
+    const lead = await makeLead({ companyId: from.id, companyName: 'From Co', contactId: person.id, status: 'Won' });
+    const res = await req('POST', `/api/contacts/${person.id}/move`, admin.cookie, { companyId: to.id, updatedAt: person.updatedAt.toISOString() });
+    expect(res.statusCode).toBe(200);
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).toMatchObject({
+      companyId: from.id, companyName: 'From Co', contactId: person.id,
+    });
+    const note = await prisma.leadActivity.findFirstOrThrow({ where: { leadId: lead.id } });
+    expect(note).toMatchObject({ activityType: 'note', title: 'Contact moved to To Co', body: 'The lead is Won, so it stays at From Co.', byUserId: admin.user.id });
   });
 
   it('move refuses a closed or hidden target company', async () => {

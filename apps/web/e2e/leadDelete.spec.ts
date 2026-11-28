@@ -9,7 +9,10 @@ test('an Administrator deletes a lead whose company has no other leads: lead and
   expect(created.status()).toBe(201);
   const { id, number, companyId } = (await created.json()) as { id: number; number: string; companyId: number };
   expect(companyId).toBeTruthy();
-  const contact = await page.request.post('/api/contacts', { data: { companyId, firstName: 'Priya', lastName: 'Nair', businessEmail: 'priya@deleteco.test' } });
+  // The lead's person (forLeadId): one lead per person, so a person added without it would get a lead of their own.
+  const contact = await page.request.post('/api/contacts', {
+    data: { companyId, firstName: 'Priya', lastName: 'Nair', businessEmail: 'priya@deleteco.test', forLeadId: id },
+  });
   expect(contact.status()).toBe(201);
   const { id: contactId } = (await contact.json()) as { id: number };
   await page.goto(`/leads/${id}`);

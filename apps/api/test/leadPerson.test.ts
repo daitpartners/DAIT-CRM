@@ -154,4 +154,45 @@ describe('lead per person', () => {
     }, auth));
     expect(lead).toMatchObject({ companyId: company.id, contactId: null });
   });
+
+  it('a lead created as Won makes its person a customer', async () => {
+    const user = await makeUser({ role: 'ADMINISTRATOR' });
+    const company = await makeCompany({ name: 'Acme' });
+    const person = await makeContact({ companyId: company.id });
+    const auth = { id: user.id, email: user.email, name: user.name, role: roleLabel(user.role), language: user.language, timezone: user.timezone, dateFormat: user.dateFormat };
+    await tx((t) => createLeadWithCompany(t, {
+      companyName: 'Acme', country: 'India', leadSource: 'Manual Entry', leadType: 'Lead', priority: 'Medium', status: 'Won',
+      linkCompanyId: company.id, contactId: person.id, createCompany: false,
+    }, auth));
+    expect((await prisma.contact.findUniqueOrThrow({ where: { id: person.id } })).customerSince).toBeInstanceOf(Date);
+  });
+
+  it('a new lead refuses a person who already has a lead', async () => {
+    const user = await makeUser({ role: 'ADMINISTRATOR' });
+    const company = await makeCompany({ name: 'Acme' });
+    const person = await makeContact({ companyId: company.id });
+    await makeLead({ companyId: company.id, contactId: person.id });
+    const auth = { id: user.id, email: user.email, name: user.name, role: roleLabel(user.role), language: user.language, timezone: user.timezone, dateFormat: user.dateFormat };
+    await expect(tx((t) => createLeadWithCompany(t, {
+      companyName: 'Acme', country: 'India', leadSource: 'Manual Entry', leadType: 'Lead', priority: 'Medium', status: 'New',
+      linkCompanyId: company.id, contactId: person.id, createCompany: false,
+    }, auth))).rejects.toMatchObject({ issues: [{ path: ['contactId'], message: 'This person already has a lead' }] });
+  });
+
+  it('a contact made for a Won lead is audited as created by whoever set Won (system: no user)', async () => {
+    const rep = await makeUser();
+    const company = await makeCompany();
+    const lead = await makeLead({ companyId: company.id, contactId: null, businessEmail: 'sam@acme.com', status: 'New' });
+    await status(lead, 'Won', rep.id);
+    const contactId = (await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).contactId!;
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { entityType: 'contact', action: 'create', entityId: String(contactId) } });
+    expect(log.userId).toBe(rep.id);
+    expect(log.after).toMatchObject({ id: contactId, businessEmail: 'sam@acme.com' });
+
+    const other = await makeLead({ companyId: company.id, contactId: null, businessEmail: 'kim@acme.com', status: 'New' });
+    await status(other, 'Won', null);
+    const kim = (await prisma.lead.findUniqueOrThrow({ where: { id: other.id } })).contactId!;
+    const sys = await prisma.auditLog.findFirstOrThrow({ where: { entityType: 'contact', action: 'create', entityId: String(kim) } });
+    expect(sys.userId).toBeNull();
+  });
 });

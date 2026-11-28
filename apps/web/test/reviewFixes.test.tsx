@@ -33,17 +33,19 @@ describe('review fixes', () => {
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toMatch(/^Hi Priya,/);
   });
 
-  it('a contact that was added but could not be linked says so', async () => {
+  it('Add contact on a lead without one adds the person as this lead\'s person (one lead per person), in one request', async () => {
     const u = userEvent.setup();
+    const calls: { url: string; body: unknown }[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/contacts' && init?.method === 'POST') return Response.json({ ...priya, firstName: 'Layla', lastName: 'Haddad', id: 30 });
-      if (url === '/api/leads/5/contact') return Response.json({ error: 'stale' }, { status: 409 });
+      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url === '/api/contacts' && init?.method === 'POST') return Response.json({ ...priya, firstName: 'Layla', lastName: 'Haddad', id: 30, leadId: 5 });
       if (url === '/api/me') return Response.json(rep);
       return Response.json({ items: [], total: 0, page: 1, pageSize: 25, candidates: [] });
     }));
+    const lead = makeLead(noContact);
     render(
       <Wrap qc={makeClient()}>
-        <SideColumn lead={makeLead(noContact)} live />
+        <SideColumn lead={lead} live />
       </Wrap>,
     );
     await u.click(screen.getByRole('button', { name: 'Add contact' }));
@@ -51,7 +53,9 @@ describe('review fixes', () => {
     await u.type(within(dialog).getByLabelText(/First name/), 'Layla');
     await u.type(within(dialog).getByLabelText(/Last name/), 'Haddad');
     await u.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Layla Haddad was added to the company but not linked to this lead. Use Switch contact in Edit profile.')).toBeInTheDocument();
+    expect(await screen.findByText(`Contact linked to ${lead.number}`)).toBeInTheDocument();
+    expect(calls.find((c) => c.url === '/api/contacts')?.body).toMatchObject({ firstName: 'Layla', lastName: 'Haddad', forLeadId: lead.id });
+    expect(calls.some((c) => c.url === `/api/leads/${lead.id}/contact`)).toBe(false);
   });
 
   it('on a closed lead the other closed statuses are disabled (reopen first)', () => {

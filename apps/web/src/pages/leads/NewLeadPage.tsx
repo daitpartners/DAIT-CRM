@@ -169,8 +169,12 @@ function NewLeadForm() {
   const dup = useDuplicateCheck({ name: companyName, website, businessEmail, country }, hasKey, 'leads');
   const duplicates = hasKey ? dup.data : undefined;
 
-  // Contact person: the linked company's active contacts, the primary one chosen (and its email used) once per company.
-  const contacts = useContacts({ companyId: linkCompanyId, page: 1, pageSize: 100, sort: 'lastName' }, linkCompanyId !== undefined);
+  // Contact person: the linked company's active contacts without a lead of their own (one lead per person), the primary
+  // one chosen (and its email used) once per company.
+  const contacts = useContacts(
+    { companyId: linkCompanyId, noLead: '1', page: 1, pageSize: 100, sort: 'lastName' },
+    linkCompanyId !== undefined,
+  );
   const contactsFor = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (linkCompanyId === undefined) {

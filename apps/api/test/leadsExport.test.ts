@@ -12,7 +12,7 @@ import { classifyColumns, matchHeader } from '../src/imports/columns';
 import { readSpreadsheet } from '../src/imports/read/index';
 import { knownCountries, stageTable } from '../src/imports/stage';
 import { fixRows, rowsToFixWorkbook } from '../src/imports/exports';
-import { companyNumberOf, leadNumberOf, planUpdate, resolveTargets, sameValue } from '../src/imports/updates';
+import { applyUpdate, companyNumberOf, leadNumberOf, planUpdate, previewUpdates, resolveTargets, sameValue } from '../src/imports/updates';
 import { importCommitHandler } from '../src/jobs/handlers/importCommit';
 import { runOnce } from '../src/jobs/runner';
 import { fakeGraph, resetDb, seedLookups } from './helpers';
@@ -442,6 +442,29 @@ describe('update rows · review round', () => {
     expect(maria.conflicts.map((c) => [c.field, c.reason ?? 'differs'])).toEqual([
       ['companyName', 'differs'], ['contactName', 'company'], ['designation', 'company'], ['phone', 'company'],
     ]);
+  });
+
+  it('an import update linking a person who already has a lead is reported for that row and links nothing', async () => {
+    const r = await records({ contact: false });
+    const maria = await makeContact({ companyId: r.company.id, firstName: 'Maria', lastName: 'Lopez', businessEmail: 'maria@acme.test' });
+    const hers = await makeLead({ companyId: r.company.id, contactId: maria.id, companyName: 'Acme Freight', country: 'United Kingdom' });
+    const fields = { leadId: r.lead.number, contactName: 'Maria Lopez', email: 'maria@acme.test', designation: 'CEO', notes: 'Met at expo' };
+    const result = await prisma.$transaction((tx) => applyUpdate(tx, fields, 'IMPORT-2026-11-28-1', { user: authOf(admin), knownCountries: known }));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.contactId).toBeNull();
+    expect(result.changes.conflicts).toContainEqual({ field: 'contactName', crm: '', file: 'Maria Lopez', reason: 'person_has_lead' });
+    expect(result.changes.filled).toEqual([{ entity: 'lead', id: r.lead.id, field: 'notes', value: 'Met at expo' }]);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: r.lead.id } })).contactId).toBeNull();
+    expect(await prisma.lead.findMany({ where: { contactId: maria.id }, select: { id: true } })).toEqual([{ id: hers.id }]);
+    expect(await prisma.contact.findUniqueOrThrow({ where: { id: maria.id } })).toMatchObject({ designation: null });
+    // The step-4 preview says the same before the import.
+    const [preview] = await previewUpdates(prisma, authOf(admin), [fields], known);
+    expect(preview?.conflicts).toContainEqual({ field: 'contactName', crm: '', file: 'Maria Lopez', reason: 'person_has_lead' });
+    const { whatToFix } = await import('../src/imports/exports');
+    const { conflictProblems } = await import('../src/imports/updates');
+    expect(whatToFix(conflictProblems([{ field: 'contactName', crm: '', file: 'Maria Lopez', reason: 'person_has_lead' }]), 'en'))
+      .toBe('Contact: Maria Lopez not applied — this person already has their own lead');
   });
 
   it('R2: What to fix lists every field not applied (Designation, Email and Phone of the Maria / John row)', async () => {

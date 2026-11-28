@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { LEAD_TYPES, LeadUpdate } from '@dait-crm/shared';
 import { ApiError, api } from '../../api/client';
 import { useSaveContact, useUpdateContactProfile } from '../../api/contacts';
-import { useLeadAction, useSaveLead, type LeadDetail, type LeadFull } from '../../api/leads';
+import { useSaveLead, type LeadDetail, type LeadFull } from '../../api/leads';
 import { keys } from '../../api/queries';
 import { FormField } from '../../components/FormField';
 import { Modal } from '../../components/Modal';
@@ -62,13 +62,12 @@ export function LeadModal({ lead, onClose }: Props) {
   const [formError, setFormError] = useState<string | null>(null);
   const saveContact = useSaveContact();
   const saveProfile = useUpdateContactProfile();
-  const linkContact = useLeadAction();
   // Experience (owner, 22 Nov 2026): the contact's roles, or a new person's name + roles on a lead without a contact.
   const startRows = useMemo(() => toXpRows(lead.contact?.experience ?? []), [lead.contact]);
   const [xpRows, setXpRows] = useState<XpRow[]>(startRows);
   const [first, setFirst] = useState('');
   const [last, setLast] = useState('');
-  const busy = save.isPending || saveContact.isPending || saveProfile.isPending || linkContact.isPending;
+  const busy = save.isPending || saveContact.isPending || saveProfile.isPending;
 
   const resolver = useMemo<Resolver<LeadFormValues>>(() => {
     const zod = zodResolver(LeadUpdate) as unknown as Resolver<LeadFormValues>;
@@ -102,10 +101,9 @@ export function LeadModal({ lead, onClose }: Props) {
     setFormError(null);
     const xp = experienceToSave();
     if (!xp) return;
-    let saved: LeadDetail;
     try {
       // Sends the updatedAt the form was opened (or last reset) with, never the live one.
-      saved = await save.mutateAsync({ id: lead.id, body: v as unknown as LeadUpdate });
+      await save.mutateAsync({ id: lead.id, body: v as unknown as LeadUpdate });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'stale') {
         toast(errorText(t, err.code), 'warn');
@@ -120,11 +118,14 @@ export function LeadModal({ lead, onClose }: Props) {
       if (lead.contact && JSON.stringify(experience) !== JSON.stringify(toExperience(startRows))) {
         await saveProfile.mutateAsync({ id: lead.contact.id, updatedAt: lead.contact.updatedAt, profile: { experience } });
       } else if (xp.newPerson && lead.companyId !== null) {
+        // The new person is this lead's person (forLeadId), not the owner of a second lead (one lead per person).
         const person = await saveContact.mutateAsync({
-          body: { companyId: lead.companyId, firstName: first.trim(), lastName: last.trim(), contactType: 'Other', isPrimary: false },
+          body: {
+            companyId: lead.companyId, firstName: first.trim(), lastName: last.trim(), contactType: 'Other', isPrimary: false,
+            forLeadId: lead.id,
+          },
         });
         if (experience.length) await saveProfile.mutateAsync({ id: person.id, updatedAt: person.updatedAt, profile: { experience } });
-        await linkContact.mutateAsync({ lead: saved, action: 'contact', body: { contactId: person.id } });
       }
       toast(t('Lead updated'));
     } catch (err) {
