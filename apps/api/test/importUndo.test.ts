@@ -306,6 +306,8 @@ describe('undo', () => {
   it('a batch contact later linked to a lead outside the batch stays, with its company and the batch lead', async () => {
     const batch = await batchWith([{ companyName: 'Hotel Sol', website: 'https://hotelsol.es', country: 'Spain', email: 'ana@hotelsol.es', contactName: 'Ana García' }]);
     const [row] = await importNow(batch.id);
+    // One lead per person: the contact leaves the batch lead for the outside one.
+    await prisma.lead.update({ where: { id: row!.leadId! }, data: { contactId: null } });
     const outside = await makeLead({ companyId: row!.companyId!, contactId: row!.contactId!, companyName: 'Hotel Sol', country: 'Spain' });
     const p = await undoPreview(batch.id);
     expect(p.remove).toEqual({ leads: [], contacts: 0, companies: 0 });

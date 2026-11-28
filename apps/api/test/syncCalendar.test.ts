@@ -149,7 +149,7 @@ describe('calendar sync (3C)', () => {
     const acme = await makeCompany({ website: 'https://acme.com' });
     const ana = await makeContact({ companyId: acme.id, businessEmail: 'ana@acme.com' });
     const mine = await makeLead({ companyId: acme.id, contactId: ana.id, assignedToId: user.id });
-    const theirs = await makeLead({ companyId: acme.id, contactId: ana.id, assignedToId: other.id });
+    const theirs = await makeLead({ companyId: acme.id, contactId: null, assignedToId: other.id });
     await prisma.$executeRaw`UPDATE leads SET updated_at = ${new Date('2026-01-01T00:00:00Z')} WHERE id = ${mine.id}`;
     await prisma.$executeRaw`UPDATE leads SET updated_at = ${new Date('2026-06-01T00:00:00Z')} WHERE id = ${theirs.id}`;
     const byContact = event({ attendees: ['ana@acme.com'] });
@@ -167,7 +167,7 @@ describe('calendar sync (3C)', () => {
     const acme = await makeCompany({ website: 'https://acme.com' });
     const ana = await makeContact({ companyId: acme.id, businessEmail: 'ana@acme.com' });
     await makeLead({ companyId: acme.id, contactId: ana.id, assignedToId: user.id, status: 'Won' });
-    await makeLead({ companyId: acme.id, contactId: ana.id, assignedToId: user.id, archivedAt: new Date() });
+    await makeLead({ companyId: acme.id, contactId: null, assignedToId: user.id, archivedAt: new Date() });
     const byContact = event({ attendees: ['ana@acme.com'] });
     const byDomain = event({ attendees: ['new.person@acme.com'] });
     const { graph } = scripted({ start: final([byContact, byDomain]) });

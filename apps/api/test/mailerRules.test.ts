@@ -35,7 +35,9 @@ describe('who the Mailer may email (release 2C, prototype mailBlock / mailerChec
     const dne = await makeLead({ companyId: null, contactId: null, assignedToId: user.id, businessEmail: 'x@y.com', doNotEmail: true });
     const archived = await makeLead({ companyId: null, contactId: null, assignedToId: user.id, businessEmail: 'a@y.com', archivedAt: new Date() });
     const won = await makeLead({ companyId: null, contactId: null, assignedToId: user.id, businessEmail: 'w@y.com', status: 'Won' });
-    const twin = await makeLead({ companyId: us.id, contactId: ok.id, assignedToId: user.id });
+    // One lead per person: the twin is another contact with the same address.
+    const okTwin = await makeContact({ companyId: us.id, firstName: 'Ana', lastName: 'Ruiz', businessEmail: 'ana@lonestar.com' });
+    const twin = await makeLead({ companyId: us.id, contactId: okTwin.id, assignedToId: user.id });
     const unsub = await makeContact({ companyId: us.id, businessEmail: 'u@lonestar.com' });
     await prisma.contact.update({ where: { id: unsub.id }, data: { unsubscribedAt: new Date() } });
     const unsubLead = await makeLead({ companyId: us.id, contactId: unsub.id, assignedToId: user.id });

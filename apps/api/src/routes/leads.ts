@@ -658,8 +658,9 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
             } else {
               company = await assertCompanyVisible(tx, user, body.companyId);
             }
+            // One lead per person: a primary contact who already has a lead is not taken.
             const contactId = (await tx.contact.findFirst({
-              where: { companyId: company.id, isPrimary: true, isActive: true }, select: { id: true },
+              where: { companyId: company.id, isPrimary: true, isActive: true, leads: { none: {} } }, select: { id: true },
             }))?.id ?? null;
             await tx.lead.update({ where: { id }, data: { companyId: company.id, contactId } });
             await tx.leadActivity.create({

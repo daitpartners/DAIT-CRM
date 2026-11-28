@@ -372,6 +372,17 @@ describe('leads API', () => {
     expect(await prisma.company.count()).toBe(1);
   });
 
+  it("Choose company never takes a primary contact who already has a lead (one lead per person)", async () => {
+    const admin = await as('ADMINISTRATOR');
+    const company = await makeCompany({ name: 'Meridian Textiles', country: 'India' });
+    const primary = await prisma.contact.update({ where: { id: (await makeContact({ companyId: company.id })).id }, data: { isPrimary: true } });
+    await makeLead({ companyId: company.id, contactId: primary.id });
+    const lead = await makeLead({ companyId: null, companyName: 'Meridian Textiles' });
+    const linked = await req('POST', `/api/leads/${lead.id}/resolve-company`, admin.cookie, { companyId: company.id, updatedAt: lead.updatedAt.toISOString() });
+    expect(linked.statusCode).toBe(200);
+    expect(linked.json()).toMatchObject({ companyId: company.id, contactId: null });
+  });
+
   it('data research user cannot bulk-assign to self', async () => {
     const dru = await as('DATA_RESEARCH_USER');
     const lead = await makeLead({ leadType: 'Prospect' });
@@ -623,27 +634,27 @@ describe('leads API', () => {
     expect(denied.statusCode).toBe(404);
   });
 
-  // Do not email follows the contact: unsubscribing through one lead shows on, and can be cleared from, another.
-  async function twoLeadsOneContact() {
+  // Do not email follows the contact: a contact unsubscribed elsewhere (the Mailer's unsubscribe link, or a lead that
+  // has since let go of the person) shows on, and can be cleared from, its lead. One lead per person: never two leads.
+  async function leadOfContact() {
     const rep = await as('SALES_REPRESENTATIVE');
     const company = await makeCompany();
     const contact = await makeContact({ companyId: company.id, businessEmail: 'c@x.com' });
-    const a = await makeLead({ companyId: company.id, contactId: contact.id, assignedToId: rep.user.id });
     const b = await makeLead({ companyId: company.id, contactId: contact.id, assignedToId: rep.user.id });
-    return { rep, contact, a, b };
+    const unsubscribeElsewhere = () => prisma.contact.update({ where: { id: contact.id }, data: { unsubscribedAt: new Date() } });
+    return { rep, contact, b, unsubscribeElsewhere };
   }
 
-  it('lead shows contactUnsubscribed when its contact unsubscribed through another lead', async () => {
-    const { rep, a, b } = await twoLeadsOneContact();
+  it('lead shows contactUnsubscribed when its contact unsubscribed elsewhere', async () => {
+    const { rep, b, unsubscribeElsewhere } = await leadOfContact();
     expect((await req('GET', `/api/leads/${b.id}`, rep.cookie)).json()).toMatchObject({ doNotEmail: false, contactUnsubscribed: false });
-    const marked = await req('POST', `/api/leads/${a.id}/do-not-email`, rep.cookie, { doNotEmail: true, updatedAt: stamp(a) });
-    expect(marked.json()).toMatchObject({ doNotEmail: true, contactUnsubscribed: true });
+    await unsubscribeElsewhere();
     expect((await req('GET', `/api/leads/${b.id}`, rep.cookie)).json()).toMatchObject({ doNotEmail: false, contactUnsubscribed: true });
   });
 
-  it('unticking on the other lead clears the contact\'s unsubscribe', async () => {
-    const { rep, contact, a, b } = await twoLeadsOneContact();
-    await req('POST', `/api/leads/${a.id}/do-not-email`, rep.cookie, { doNotEmail: true, updatedAt: stamp(a) });
+  it('unticking on the lead clears the contact\'s unsubscribe', async () => {
+    const { rep, contact, b, unsubscribeElsewhere } = await leadOfContact();
+    await unsubscribeElsewhere();
     const since = new Date();
     const mailer = (await mailUser(prisma, rep.user.id))!;
     expect(await sendBlock(prisma, mailer, b.id, since)).toBe('Unsubscribed');
@@ -652,7 +663,6 @@ describe('leads API', () => {
     expect(off.json()).toMatchObject({ doNotEmail: false, contactUnsubscribed: false });
     expect((await prisma.contact.findUniqueOrThrow({ where: { id: contact.id } })).unsubscribedAt).toBeNull();
     expect(await prisma.leadActivity.findFirst({ where: { leadId: b.id, title: 'Do not email removed' } })).not.toBeNull();
-    expect((await reload(a.id)).doNotEmail).toBe(true);
     expect(await sendBlock(prisma, mailer, b.id, since)).toBeNull();
     // Ticking B again marks it and stamps the contact.
     const again = await req('POST', `/api/leads/${b.id}/do-not-email`, rep.cookie, { doNotEmail: true, updatedAt: off.json().updatedAt });
@@ -664,9 +674,9 @@ describe('leads API', () => {
     expect(await prisma.leadActivity.count({ where: { leadId: b.id } })).toBe(notes);
   });
 
-  it("ticking lead B when its contact is already unsubscribed sets B's own flag (the contact keeps its date)", async () => {
-    const { rep, contact, a, b } = await twoLeadsOneContact();
-    await req('POST', `/api/leads/${a.id}/do-not-email`, rep.cookie, { doNotEmail: true, updatedAt: stamp(a) });
+  it("ticking a lead when its contact is already unsubscribed sets the lead's own flag (the contact keeps its date)", async () => {
+    const { rep, contact, b, unsubscribeElsewhere } = await leadOfContact();
+    await unsubscribeElsewhere();
     const stampedAt = (await prisma.contact.findUniqueOrThrow({ where: { id: contact.id } })).unsubscribedAt;
     const res = await req('POST', `/api/leads/${b.id}/do-not-email`, rep.cookie, { doNotEmail: true, updatedAt: stamp(await reload(b.id)) });
     expect(res.statusCode).toBe(200);
@@ -693,17 +703,6 @@ describe('leads API', () => {
     }
   });
 
-  it('ticking two leads of one contact at the same moment saves both flags', async () => {
-    const { rep, contact, a, b } = await twoLeadsOneContact();
-    const [ra, rb] = await Promise.all([
-      req('POST', `/api/leads/${a.id}/do-not-email`, rep.cookie, { doNotEmail: true, updatedAt: stamp(a) }),
-      req('POST', `/api/leads/${b.id}/do-not-email`, rep.cookie, { doNotEmail: true, updatedAt: stamp(b) }),
-    ]);
-    expect([ra.statusCode, rb.statusCode]).toEqual([200, 200]);
-    expect((await reload(a.id)).doNotEmail).toBe(true);
-    expect((await reload(b.id)).doNotEmail).toBe(true);
-    expect((await prisma.contact.findUniqueOrThrow({ where: { id: contact.id } })).unsubscribedAt).not.toBeNull();
-  });
 });
 
 describe('Leads list: the upload a lead came from (26 Nov 2026)', () => {

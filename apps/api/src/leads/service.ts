@@ -9,6 +9,7 @@ import { suppressed } from '../mailer/suppression.js';
 import { ValidationError } from '../validate.js';
 import { dateOnly, todayIn } from './dates.js';
 import { notifyUser } from './notify.js';
+import { markCustomer } from './person.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -97,7 +98,8 @@ export async function syncFollowUpTask(tx: Tx, lead: Lead): Promise<void> {
 
 /**
  * Moves the lead to status `to`. No-op when unchanged. Lost / Not Relevant need a reason. Won
- * converts the lead and flags its company as a client. Any closed status clears the follow-up
+ * converts the lead, flags its company as a client and makes its person a customer (`markCustomer`, which may
+ * create the person from the lead's email). Any closed status clears the follow-up
  * and closes the open tasks. Used by every path that changes status (stepper, Log call, close).
  */
 export async function applyStatusChange(
@@ -113,7 +115,7 @@ export async function applyStatusChange(
   const data: Prisma.LeadUncheckedUpdateInput = { status: to };
   if (to === 'Won') data.convertedTo = 'client';
   if (closed) data.nextFollowUp = null;
-  const updated = await tx.lead.update({ where: { id: lead.id }, data });
+  let updated = await tx.lead.update({ where: { id: lead.id }, data });
 
   await tx.leadActivity.create({
     data: {
@@ -131,6 +133,8 @@ export async function applyStatusChange(
     await tx.leadActivity.create({
       data: { leadId: lead.id, activityType: 'status', title: 'Converted to client', body, byUserId: by.userId },
     });
+    await markCustomer(tx, updated);
+    if (updated.contactId === null) updated = await tx.lead.findUniqueOrThrow({ where: { id: lead.id } });
   }
 
   if (closed) {
@@ -290,8 +294,8 @@ export type CreatedLead = { lead: Lead; createdCompanyId: number | null; created
 
 /**
  * Creates a lead: resolves its company (link → automatic match → new company with a primary
- * contact), picks the contact (given, else the company's primary; inactive contacts never), assigns it (given assignee,
- * else the allocation rule for its country), and writes the "Lead created" activity and the
+ * contact), picks the contact (given, else the company's primary when it has no lead of its own; inactive contacts
+ * never), assigns it (given assignee, else the allocation rule for its country), and writes the "Lead created" activity and the
  * follow-up task. With `createCompany: false`, or a review (possible) match, and no link or automatic
  * match the lead has no company (`companyId` null) until resolved. Runs inside the caller's transaction.
  */
@@ -307,7 +311,10 @@ export async function createLeadWithCompany(
     if (!ok) throw new ValidationError([{ path: ['contactId'], message: 'Contact must be an active contact of the company' }]);
     contactId = input.contactId;
   } else if (companyId !== null && !opts.noDefaultContact) {
-    contactId = (await tx.contact.findFirst({ where: { companyId, isPrimary: true, isActive: true }, select: { id: true } }))?.id ?? null;
+    // One lead per person: a primary contact who already has a lead is not taken.
+    contactId = (await tx.contact.findFirst({
+      where: { companyId, isPrimary: true, isActive: true, leads: { none: {} } }, select: { id: true },
+    }))?.id ?? null;
   }
 
   // The lead is Do not email from the start when its address (its own, or its contact's) is on the suppression list.

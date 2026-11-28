@@ -232,7 +232,6 @@ describe('contacts API', () => {
     const to = await makeCompany({ name: 'To Co' });
     const a = (await req('POST', '/api/contacts', admin.cookie, { companyId: from.id, firstName: 'Asha', lastName: 'Rao' })).json();
     const t = (await req('POST', '/api/contacts', admin.cookie, { companyId: to.id, firstName: 'Tara', lastName: 'Lee' })).json();
-    const stayLead = await makeLead({ companyId: to.id, contactId: a.id });
     const oldLead = await makeLead({ companyId: from.id, contactId: a.id });
 
     const stale = await req('POST', `/api/contacts/${a.id}/move`, admin.cookie, { companyId: to.id, updatedAt: '2020-01-01T00:00:00.000Z' });
@@ -245,12 +244,10 @@ describe('contacts API', () => {
     expect(await primaries(to.id)).toEqual([{ id: t.id }]);
     expect(await primaries(from.id)).toEqual([]);
 
-    // A lead of the new company keeps the contact; a lead of another company loses it, with a note.
-    expect((await prisma.lead.findUniqueOrThrow({ where: { id: stayLead.id } })).contactId).toBe(a.id);
+    // A lead of another company loses the contact, with a note.
     expect((await prisma.lead.findUniqueOrThrow({ where: { id: oldLead.id } })).contactId).toBeNull();
     const note = await prisma.leadActivity.findFirstOrThrow({ where: { leadId: oldLead.id } });
     expect(note).toMatchObject({ activityType: 'note', title: 'Contact moved to To Co', byUserId: admin.user.id });
-    expect(await prisma.leadActivity.count({ where: { leadId: stayLead.id } })).toBe(0);
 
     const log = await prisma.auditLog.findFirstOrThrow({
       where: { entityType: 'contact', action: 'update', entityId: String(a.id) }, orderBy: { id: 'desc' },
@@ -258,11 +255,14 @@ describe('contacts API', () => {
     expect(log.before).toMatchObject({ companyId: from.id });
     expect(log.after).toMatchObject({ companyId: to.id });
 
-    // Moving to a company without a primary makes it the primary there.
+    // Moving to a company without a primary makes it the primary there; a lead of the new company keeps the contact.
     const empty = await makeCompany({ name: 'Empty Co' });
+    const stayLead = await makeLead({ companyId: empty.id, contactId: a.id });
     const again = await req('POST', `/api/contacts/${a.id}/move`, admin.cookie, { companyId: empty.id, updatedAt: res.json().updatedAt });
     expect(again.statusCode).toBe(200);
     expect(again.json().isPrimary).toBe(true);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: stayLead.id } })).contactId).toBe(a.id);
+    expect(await prisma.leadActivity.count({ where: { leadId: stayLead.id } })).toBe(0);
   });
 
   it('move refuses a closed or hidden target company', async () => {

@@ -480,6 +480,8 @@ model Contact {
   isPrimary        Boolean   @default(false) @map("is_primary")
   /// Release 2C: set with the lead's Do not email.
   unsubscribedAt   DateTime? @map("unsubscribed_at")
+  /// Lead per person: set when the person's lead is first set Won; never cleared.
+  customerSince    DateTime? @map("customer_since")
   isActive         Boolean   @default(true) @map("is_active")
   headline         String?
   location         String?
@@ -545,6 +547,7 @@ model Lead {
   leadType         String    @default("Lead") @map("lead_type")
   companyName      String    @map("company_name")
   companyId        Int?      @map("company_id")
+  /// One lead per person: partial unique index leads_contact_id_unique (migration SQL).
   contactId        Int?      @map("contact_id")
   website          String?
   businessEmail    String?   @map("business_email")

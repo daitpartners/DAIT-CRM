@@ -169,6 +169,8 @@ describe('delete leads: what goes and what stays', () => {
   it('keeps a contact another lead uses (and so its company)', async () => {
     const { company, contact, lead } = await leadWithContact();
     const elsewhere = await makeCompany({ name: 'Other Co' });
+    // One lead per person: the contact left this lead for a lead at another company.
+    await prisma.lead.update({ where: { id: lead.id }, data: { contactId: null } });
     const other = await makeLead({ companyId: elsewhere.id, contactId: contact.id });
 
     const p = await planOf([lead.id]);

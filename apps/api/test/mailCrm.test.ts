@@ -188,8 +188,10 @@ describe('GET /mail/:id/lead-suggestions', () => {
     const { rep, repBox, carlos, acme, ana, lead, adminCookie, repCookie } = await setup();
     // A lead whose own address is a participant (archived: still suggested, after open ones).
     const byAddress = await makeLead({ companyId: null, businessEmail: 'Bo@Beta.io ', assignedToId: rep.id, companyName: 'Beta direct' });
-    // The contact's lead is `lead` (linked already, so excluded below). Another lead with Ana as contact, closed.
-    const contactClosed = await makeLead({ companyId: acme.id, contactId: ana.id, assignedToId: null, status: 'Lost', companyName: 'Acme old' });
+    // The contact's lead is `lead` (linked already, so excluded below). A closed lead of another contact with Ana's
+    // address (one lead per person: Ana herself has only `lead`).
+    const anaOld = await makeContact({ companyId: acme.id, firstName: 'Ana', lastName: 'Ruiz', businessEmail: 'ana@acme.com' });
+    const contactClosed = await makeLead({ companyId: acme.id, contactId: anaOld.id, assignedToId: null, status: 'Lost', companyName: 'Acme old' });
     // Leads of the company whose domain is a participant's domain.
     const domain1 = await makeLead({ companyId: acme.id, assignedToId: rep.id, companyName: 'Acme two' });
     const domain2 = await makeLead({ companyId: acme.id, assignedToId: null, companyName: 'Acme three' });
