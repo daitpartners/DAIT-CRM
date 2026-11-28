@@ -62,7 +62,8 @@ describe('problemText', () => {
   test('every reason a value is not applied reads in en / es / fr; long values are cut in What to fix', () => {
     for (const reason of CONFLICT_REASONS) {
       const p = conflictProblem({ field: 'phone', crm: '+1', file: '+2', reason });
-      expect(p.level).toBe('questionable');
+      // A new person added with their own lead is an outcome, not a problem: no cell colour.
+      expect(p.level).toBe(reason === 'new_lead' ? 'info' : 'questionable');
       for (const lang of LANGS) expect(problemText(p, lang), `${reason} ${lang}`).toContain('+2');
     }
     expect(problemText(conflictProblem({ field: 'designation', crm: 'CTO', file: 'CEO', reason: 'contact' }), 'en'))

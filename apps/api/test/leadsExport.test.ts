@@ -467,6 +467,77 @@ describe('update rows · review round', () => {
       .toBe('Contact: Maria Lopez not applied — this person already has their own lead');
   });
 
+  describe('a row naming another person than the lead\'s (one lead per person)', () => {
+    const run = (fields: Record<string, string>) =>
+      prisma.$transaction((tx) => applyUpdate(tx, fields, 'IMPORT-2026-11-28-2', { user: authOf(admin), knownCountries: known }));
+
+    it('(a) a new email: the person gets a contact and their own lead; the lead keeps its person; the preview says so', async () => {
+      const r = await records();
+      const owner = await makeUser({ name: 'Carlos Owner' });
+      await prisma.lead.update({ where: { id: r.lead.id }, data: { assignedToId: owner.id } });
+      const lead = await prisma.lead.findUniqueOrThrow({ where: { id: r.lead.id } });
+      const fields = {
+        leadId: lead.number, contactName: 'Maria Lopez', email: 'Maria@AcmeFreight.test', designation: 'CFO', phone: '+44 20 7000 1111',
+        notes: 'Met at expo',
+      };
+      const [preview] = await previewUpdates(prisma, authOf(admin), [fields], known);
+      expect(preview?.conflicts).toEqual([{ field: 'contactName', crm: 'John Smith', file: 'Maria Lopez', reason: 'new_lead' }, { field: 'notes', crm: '', file: 'Met at expo', reason: 'not_applied' }]);
+      const { whatToFix } = await import('../src/imports/exports');
+      const { conflictProblems } = await import('../src/imports/updates');
+      expect(whatToFix(conflictProblems(preview!.conflicts.slice(0, 1)), 'en'))
+        .toBe('Contact: Maria Lopez is not the lead’s contact — added as a new person with their own lead');
+
+      const result = await run(fields);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const created = result.changes.createdLead!;
+      expect(created).toEqual({ id: expect.any(Number), contactId: expect.any(Number) });
+      expect(result.changes.filled).toEqual([]);
+      const mine = await prisma.lead.findUniqueOrThrow({ where: { id: created.id }, include: { contact: true } });
+      expect(mine).toMatchObject({
+        companyId: r.company.id, contactId: created.contactId, assignedToId: owner.id, status: 'New', createdById: admin.id,
+        businessEmail: 'maria@acmefreight.test',
+      });
+      expect(mine.contact).toMatchObject({ firstName: 'Maria', lastName: 'Lopez', designation: 'CFO', businessEmail: 'maria@acmefreight.test', phone: '+44 20 7000 1111' });
+      // The lead is untouched: same person, no notes.
+      expect(await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).toMatchObject({ contactId: r.contact!.id, notes: null, updatedAt: lead.updatedAt });
+      const audits = await prisma.auditLog.findMany({ where: { action: 'create', entityId: { in: [String(created.id), String(created.contactId)] } } });
+      expect(audits.map((a) => [a.entityType, a.userId]).sort()).toEqual([['contact', admin.id], ['lead', admin.id]]);
+
+      // (d) Running the same row again creates nothing: the email is known now, so the name is a plain conflict.
+      const again = await run(fields);
+      expect(again.ok && again.changes.createdLead).toBeFalsy();
+      expect(again.ok && again.changes.conflicts[0]).toEqual({ field: 'contactName', crm: 'John Smith', file: 'Maria Lopez' });
+      expect(await prisma.contact.count({ where: { businessEmail: 'maria@acmefreight.test' } })).toBe(1);
+      expect(await prisma.lead.count({ where: { companyId: r.company.id } })).toBe(2);
+    });
+
+    it('(b) an email that belongs to another company\'s contact: differs, nothing created', async () => {
+      const r = await records();
+      await makeContact({ firstName: 'Maria', lastName: 'Lopez', businessEmail: 'maria@elsewhere.test' });
+      const before = { contacts: await prisma.contact.count(), leads: await prisma.lead.count() };
+      const result = await run({ leadId: r.lead.number, contactName: 'Maria Lopez', email: 'MARIA@elsewhere.test' });
+      expect(result.ok && result.changes.createdLead).toBeFalsy();
+      expect(result.ok && result.changes.conflicts[0]).toEqual({ field: 'contactName', crm: 'John Smith', file: 'Maria Lopez' });
+      // A lead's business email counts too.
+      await makeLead({ businessEmail: 'sam@leadonly.test' });
+      const byLead = await run({ leadId: r.lead.number, contactName: 'Sam Lee', email: 'sam@leadonly.test' });
+      expect(byLead.ok && byLead.changes.createdLead).toBeFalsy();
+      expect({ contacts: await prisma.contact.count(), leads: await prisma.lead.count() }).toEqual({ ...before, leads: before.leads + 1 });
+      expect((await prisma.lead.findUniqueOrThrow({ where: { id: r.lead.id } })).contactId).toBe(r.contact!.id);
+    });
+
+    it('(c) no email and another name: differs, nothing created', async () => {
+      const r = await records();
+      const [preview] = await previewUpdates(prisma, authOf(admin), [{ leadId: r.lead.number, contactName: 'Maria Lopez' }], known);
+      expect(preview?.conflicts).toEqual([{ field: 'contactName', crm: 'John Smith', file: 'Maria Lopez' }]);
+      const result = await run({ leadId: r.lead.number, contactName: 'Maria Lopez', designation: 'CEO' });
+      expect(result.ok && result.changes.createdLead).toBeFalsy();
+      expect(await prisma.contact.count({ where: { firstName: 'Maria' } })).toBe(0);
+      expect(await prisma.lead.count({ where: { companyId: r.company.id } })).toBe(1);
+    });
+  });
+
   it('R2: What to fix lists every field not applied (Designation, Email and Phone of the Maria / John row)', async () => {
     const r = await records();
     const plan = planUpdate(

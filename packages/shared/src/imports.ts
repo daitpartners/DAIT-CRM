@@ -59,7 +59,7 @@ export const PROBLEM_CODES = [
   'website_invalid', 'not_a_lead', 'unticked', 'already_in_crm', 'no_contact_left_out', 'import_error',
   'lead_not_found', 'company_not_found', 'company_mismatch', 'lead_archived', 'update_conflict', 'industry_unknown',
   'update_contact_differs', 'update_company_differs', 'update_ignored', 'update_verified', 'update_not_applied',
-  'update_person_has_lead', 'person_has_lead',
+  'update_person_has_lead', 'person_has_lead', 'update_new_lead',
 ] as const;
 export type ProblemCode = (typeof PROBLEM_CODES)[number];
 /** An update row's id problems: the row is an error at import, never a new lead. */
@@ -81,10 +81,13 @@ export type RowProblem = {
  * another contact / company than the lead's (its contact / company fields are not applied); `invalid` an email or website
  * that is not one; `country` a country the CRM does not know; `ignored` a Company ID row (company fields only);
  * `verified` an empty field verified in the CRM; `not_applied` no record to put it on (inactive contact, no company);
- * `person_has_lead` the person named already has their own lead (one lead per person: never linked to a second).
+ * `person_has_lead` the person named already has their own lead (one lead per person: never linked to a second);
+ * `new_lead` the row names another person than the lead's, with an email nobody in the CRM has: that person was added
+ * (or, in the preview, will be) with their own lead; the lead itself is left as it is.
  */
 export const CONFLICT_REASONS = [
   'differs', 'unknown', 'contact', 'company', 'invalid', 'country', 'ignored', 'verified', 'not_applied', 'person_has_lead',
+  'new_lead',
 ] as const;
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 /** An update row's value that was not applied; no `reason` = `differs`. */
@@ -107,13 +110,20 @@ export function conflictProblem(c: UpdateConflict): RowProblem {
     case 'verified': return { ...base, code: 'update_verified' };
     case 'not_applied': return { ...base, code: 'update_not_applied' };
     case 'person_has_lead': return { ...base, code: 'update_person_has_lead' };
+    case 'new_lead': return { ...base, level: 'info', code: 'update_new_lead' };
     default: return { ...base, code: 'update_conflict', crm: shown(c.crm) };
   }
 }
 /** One blank an update row filled (Undo puts it back while it still holds this value). */
 export type UpdateFill = { entity: 'lead' | 'company' | 'contact'; id: number; field: string; value: string | number };
-/** `ImportRow.changes`: what an update row did at import (a contact it created, with its stamp, for Undo). */
-export type RowChanges = { filled: UpdateFill[]; conflicts: UpdateConflict[]; createdContact?: { id: number; stamp: string } | null };
+/**
+ * `ImportRow.changes`: what an update row did at import (a contact it created, with its stamp, for Undo; a new person
+ * the row named with their own lead, the lead itself left as it was).
+ */
+export type RowChanges = {
+  filled: UpdateFill[]; conflicts: UpdateConflict[]; createdContact?: { id: number; stamp: string } | null;
+  createdLead?: { id: number; contactId: number } | null;
+};
 
 /**
  * `ImportFile.meta`: what the file list says about a read file; `noClaude` = (part) read without Claude: switched off,
@@ -157,6 +167,7 @@ const PROBLEM_TEXT: Record<Lang, Record<ProblemCode, string>> = {
     update_not_applied: '{field}: {value} not applied — update on the lead page if correct',
     update_person_has_lead: '{field}: {value} not applied — this person already has their own lead',
     person_has_lead: 'Left out: this person already has their own lead',
+    update_new_lead: '{field}: {value} is not the lead’s contact — added as a new person with their own lead',
   },
   es: {
     company_missing: 'Añade el nombre de la empresa',
@@ -184,6 +195,7 @@ const PROBLEM_TEXT: Record<Lang, Record<ProblemCode, string>> = {
     update_not_applied: '{field}: {value} no aplicado — actualízalo en la página del lead si es correcto',
     update_person_has_lead: '{field}: {value} no aplicado — esta persona ya tiene su propio lead',
     person_has_lead: 'Excluida: esta persona ya tiene su propio lead',
+    update_new_lead: '{field}: {value} no es el contacto del lead — añadido como nueva persona con su propio lead',
   },
   fr: {
     company_missing: 'Ajoutez le nom de l’entreprise',
@@ -211,6 +223,7 @@ const PROBLEM_TEXT: Record<Lang, Record<ProblemCode, string>> = {
     update_not_applied: '{field} : {value} non appliqué — mettez à jour sur la page du lead si c’est correct',
     update_person_has_lead: '{field} : {value} non appliqué — cette personne a déjà son propre lead',
     person_has_lead: 'Exclue : cette personne a déjà son propre lead',
+    update_new_lead: '{field} : {value} n’est pas le contact du lead — ajouté comme nouvelle personne avec son propre lead',
   },
 };
 

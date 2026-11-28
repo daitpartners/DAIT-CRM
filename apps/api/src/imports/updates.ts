@@ -14,6 +14,9 @@
  *   sorted or shifted Excel row never fills a blank with another person's data;
  * - a row naming a person of the company who already has their own lead links nothing (one lead per person): reported
  *   for that row (`person_has_lead`), none of that person's fields applied;
+ * - a row naming another person than the lead's, with an email no contact or lead in the CRM has, adds that person at
+ *   the lead's company with their own lead (`new_lead`, `changes.createdLead`) and leaves the lead untouched; with no
+ *   email or a known one it stays a `differs` conflict (a shifted row never makes a lead of another person's data);
  * - an unknown, not-visible or archived Lead ID / Company ID, or a Company ID that is not the lead's company → the row is
  *   an error, never a new lead. The read-only columns of the download (Status, Assigned to, …) are never read.
  *
@@ -27,6 +30,7 @@ import {
   type UpdateFill, conflictProblem,
 } from '@dait-crm/shared';
 import { audit } from '../audit.js';
+import { createLeadForPerson } from '../leads/person.js';
 import { suppressed } from '../mailer/suppression.js';
 import { companyWhere } from '../companies/visibility.js';
 import { leadWhere } from '../leads/visibility.js';
@@ -170,6 +174,11 @@ export type UpdatePlan = {
   conflicts: UpdateConflict[];
   /** The lead has no contact and the file names one: link this contact of the company, or create one. */
   contact: { link: Contact } | { create: NewContact } | null;
+  /**
+   * The lead has another person and the row names someone else with an email nobody in the CRM has: this person is
+   * added at the lead's company with their own lead (one lead per person); the lead itself is left untouched.
+   */
+  newPerson?: NewContact | null;
 };
 
 const verifiedOf = (c: Company): Record<string, boolean> =>
@@ -200,11 +209,16 @@ const LEAD_ONLY_FIELDS: readonly ImportField[] = ['contactName', 'designation', 
  * filled with the valid value (an invalid email / website or an unknown country is not applied); another → a conflict.
  * `found` = the company's contact with the row's email / name, when the lead has no contact (linked, not duplicated);
  * `foundHasLead` = that person already has a lead of their own: one lead per person, so nothing of it is linked or
- * applied and the row reports it.
+ * applied and the row reports it. `emailFree` = the row's email is valid and no contact or lead in the CRM has it: a
+ * row naming another person than the lead's then adds that person with their own lead (`newPerson`), touching nothing
+ * of the lead; without it (no email, or a known one: a sorted or shifted row) the name stays a `differs` conflict.
  */
 export function planUpdate(
   f: RowFields, r: UpdateRecords,
-  ctx: { knownCountries: readonly string[]; industries: readonly string[]; found?: Contact | null; foundHasLead?: boolean },
+  ctx: {
+    knownCountries: readonly string[]; industries: readonly string[]; found?: Contact | null; foundHasLead?: boolean;
+    emailFree?: boolean;
+  },
 ): UpdatePlan {
   const known = ctx.knownCountries;
   const fills: PlannedFill[] = [];
@@ -240,13 +254,22 @@ export function planUpdate(
   let contact: UpdatePlan['contact'] = null;
   let person: Contact | null = r.contact;
   let contactDiffers = false;
+  let newPerson: NewContact | null = null;
   const fileName = clean(f.contactName);
   if (r.lead && fileName) {
     const nameOf = (c: Contact) => `${c.firstName} ${c.lastName}`.trim();
     if (person) {
       const current = nameOf(person);
       if (has(current) && !sameValue('contactName', current, fileName, known)) {
-        report('contactName', fileName, 'differs', current);
+        const { firstName, lastName } = splitPersonName(fileName);
+        if (ctx.emailFree && r.company && firstName) {
+          newPerson = {
+            firstName, lastName, designation: clean(f.designation), email: clean(f.email)!.toLowerCase(), phone: clean(f.phone),
+          };
+          report('contactName', fileName, 'new_lead', current);
+        } else {
+          report('contactName', fileName, 'differs', current);
+        }
         contactDiffers = true;
       }
     } else if (!r.company) {
@@ -296,7 +319,10 @@ export function planUpdate(
     const file = clean(f[field]);
     if (!file) continue;
     if (!r.lead && LEAD_ONLY_FIELDS.includes(field)) continue; // reported above
-    const list = targets[field] ?? [];
+    // The new person's own designation, email and phone go to their new contact (above).
+    if (newPerson && CONTACT_FIELDS.has(field)) continue;
+    // A row adding a new person leaves the lead untouched: only the company's blanks are filled.
+    const list = (targets[field] ?? []).filter((t) => !newPerson || t.entity !== 'lead');
     // A designation only reaches a new contact (below).
     if (list.length === 0) {
       if (!(creating && field === 'designation')) report(field, file, 'not_applied');
@@ -354,7 +380,7 @@ export function planUpdate(
       },
     };
   }
-  return { fills, conflicts, contact };
+  return { fills, conflicts, contact, newPerson };
 }
 
 /** The number of the row's fields an update fills (a field written on the lead and its company counts once). */
@@ -363,6 +389,12 @@ export function filledFieldCount(plan: UpdatePlan): number {
   if (plan.contact && 'create' in plan.contact) {
     fields.add('contactName');
     if (plan.contact.create.designation) fields.add('designation');
+  }
+  if (plan.newPerson) {
+    fields.add('contactName');
+    fields.add('email');
+    if (plan.newPerson.designation) fields.add('designation');
+    if (plan.newPerson.phone) fields.add('phone');
   }
   return fields.size;
 }
@@ -407,6 +439,21 @@ async function foundFor(db: Db, f: RowFields, r: UpdateRecords): Promise<Contact
   return contactOnCompany(db, r.company.id, clean(f.email), clean(f.contactName));
 }
 
+/**
+ * The row names a person (and the lead already has another): its email is a valid one that no contact and no lead in
+ * the CRM has (ignoring case). Only then may the row add that person with their own lead.
+ */
+async function emailFreeFor(db: Db, f: RowFields, r: UpdateRecords): Promise<boolean> {
+  const email = clean(f.email);
+  if (!r.lead || !r.contact || !r.company || !has(f.contactName) || !email || !looksLikeEmail(email)) return false;
+  const match = { equals: email, mode: 'insensitive' as const };
+  const [contacts, leads] = await Promise.all([
+    db.contact.count({ where: { businessEmail: match } }),
+    db.lead.count({ where: { businessEmail: match } }),
+  ]);
+  return contacts + leads === 0;
+}
+
 /** The person already has a lead of their own (one lead per person). */
 async function hasOwnLead(db: Db, contactId: number): Promise<boolean> {
   return (await db.lead.count({ where: { contactId } })) > 0;
@@ -447,6 +494,8 @@ export async function previewUpdates(
   const leads = new Map<number, { lead: Lead; contact: Contact | null }>();
   // People an earlier row of the file links to its lead: they have a lead by the time a later row comes.
   const linked = new Set<number>();
+  // Emails an earlier row of the file adds as a new person: known by the time a later row comes.
+  const added = new Set<string>();
   const out: (UpdatePreview | null)[] = [];
   for (const [i, t] of targets.entries()) {
     if (t?.kind !== 'update') {
@@ -471,8 +520,11 @@ export async function previewUpdates(
     }
     const found = await foundFor(db, rows[i]!, r);
     const foundHasLead = !!found && (linked.has(found.id) || await hasOwnLead(db, found.id));
-    const plan = planUpdate(rows[i]!, r, { knownCountries: known, industries, found, foundHasLead });
+    const rowEmail = clean(rows[i]!.email)?.toLowerCase();
+    const emailFree = !!rowEmail && !added.has(rowEmail) && await emailFreeFor(db, rows[i]!, r);
+    const plan = planUpdate(rows[i]!, r, { knownCountries: known, industries, found, foundHasLead, emailFree });
     if (plan.contact && 'link' in plan.contact) linked.add(plan.contact.link.id);
+    if (plan.newPerson?.email) added.add(plan.newPerson.email);
     applyInMemory(r, plan);
     if (r.lead) leads.set(r.lead.id, { lead: r.lead, contact: r.contact });
     out.push({ fields: filledFieldCount(plan), conflicts: plan.conflicts, leadId: t.leadId });
@@ -538,7 +590,11 @@ export async function applyUpdate(
   }
   // Read under the person's lock: a concurrent row linking them waits for it, then sees their lead.
   const foundHasLead = !!found && await hasOwnLead(tx, found.id);
-  const plan = planUpdate(fields, r, { knownCountries: ctx.knownCountries, industries: await industryValues(tx), found, foundHasLead });
+  // Read under the lead's company lock (taken first): a concurrent row adding the same person there waits, then sees it.
+  const emailFree = await emailFreeFor(tx, fields, r);
+  const plan = planUpdate(fields, r, {
+    knownCountries: ctx.knownCountries, industries: await industryValues(tx), found, foundHasLead, emailFree,
+  });
   const source = importSource(batchNumber);
   const filled: UpdateFill[] = [];
   let createdContact: RowChanges['createdContact'] = null;
@@ -564,6 +620,24 @@ export async function applyUpdate(
     createdContact = { id: created.id, stamp: created.updatedAt.toISOString() };
     leadData.contactId = created.id;
     filled.push({ entity: 'lead', id: r.lead.id, field: 'contactId', value: created.id });
+  }
+
+  // A new person the row names (the lead has another): their own contact and lead; the lead is not touched.
+  let createdLead: RowChanges['createdLead'] = null;
+  if (plan.newPerson && r.company) {
+    const c = plan.newPerson;
+    // An address on the suppression list (a deleted lead or contact opted out): unsubscribed from the start.
+    const listed = (await suppressed(tx, [c.email])).size > 0;
+    const person = await tx.contact.create({
+      data: {
+        companyId: r.company.id, firstName: c.firstName, lastName: c.lastName, designation: c.designation, businessEmail: c.email,
+        phone: c.phone, phoneNormalised: normalisePhone(c.phone) || null, unsubscribedAt: listed ? new Date() : null,
+      },
+    });
+    await audit(tx, { entityType: 'contact', entityId: person.id, action: 'create', userId: ctx.user.id, after: { ...person, source } });
+    const lead = await createLeadForPerson(tx, person, { createdById: ctx.user.id });
+    await audit(tx, { entityType: 'lead', entityId: lead.id, action: 'create', userId: ctx.user.id, after: { ...lead, source } });
+    createdLead = { id: lead.id, contactId: person.id };
   }
 
   // The lead.
@@ -630,7 +704,7 @@ export async function applyUpdate(
 
   return {
     ok: true, leadId: r.lead?.id ?? null, companyId: r.company?.id ?? null, contactId,
-    changes: { filled, conflicts: plan.conflicts, createdContact },
+    changes: { filled, conflicts: plan.conflicts, createdContact, ...(createdLead ? { createdLead } : {}) },
   };
 }
 
