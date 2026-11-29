@@ -36,6 +36,7 @@ previous release keeps working against it. Release shas are the commits that wer
 | 26 | `20261212100000_web_mail_lead_only` | `email_messages.lead_deleted_at`; tables `mail_backfills` (one row per mailbox × lead/contact address: status, next link, found/stored counts, attempts, last error; unique mailbox + address) and `mail_backfill_addresses` (addresses already queued) | Web mail release 1 (not yet released) |
 | 27 | `20261213100000_web_mail_screen` | `email_messages.flag_status` (default `notFlagged`), `flag_due`, `size_bytes` (back-filled from the stored body length); index (`user_id`, `flag_status`) | Web mail release 2 (not yet released) |
 | 28 | `20261214100000_web_mail_writing` | `users.signature_html`, `users.signature_auto` (default true); `tasks.priority` (default `normal`), `tasks.note`; `email_messages.scheduled_at`, `quoted_html`, `draft_files` (default `[]`) | Web mail release 3 (not yet released) |
+| 29 | `20261228100000_lead_per_person` | `contacts.customer_since` (nullable: set when a lead of the person is Won; the Contacts Customers view); partial unique index `leads_contact_id_unique` on `leads(contact_id) WHERE contact_id IS NOT NULL` (two leads never share a person). The index is in the migration SQL only, **not in `prisma/schema.prisma`** (Prisma cannot express a partial index), so `migrate diff` proposes dropping it: see "Known leftover" | One lead per person (not yet released) |
 
 ## Known leftover
 

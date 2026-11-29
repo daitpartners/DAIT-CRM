@@ -13,7 +13,9 @@ test('a Spanish lead: Language column and filter, facts grid, Spanish intro in t
 
   await page.goto('/leads');
   const heads = await page.locator('thead th').evaluateAll((els) => els.map((el) => (el.textContent ?? '').replace(/[↑↓\s]+/g, ' ').trim()));
-  expect(heads.indexOf('Language')).toBe(heads.indexOf('Country') + 1);
+  // The owner's column order (28 Nov 2026): Language right after Company Name.
+  expect(heads.indexOf('Company Name')).toBeGreaterThan(-1);
+  expect(heads.indexOf('Language')).toBe(heads.indexOf('Company Name') + 1);
   await page.getByLabel('Language', { exact: true }).selectOption({ label: 'Language: Español' });
   await expect(page).toHaveURL(/language=es/);
   const rows = page.locator('tbody tr');
