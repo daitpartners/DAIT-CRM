@@ -232,7 +232,16 @@ export function ContactsTab({ company, canManage, allPeople, onAllPeopleChange }
         </div>
       ) : null}
       {editing !== undefined ? (
-        <ContactModal companyId={company.id} contact={editing ?? undefined} onClose={() => setEditing(undefined)} />
+        <ContactModal
+          companyId={company.id}
+          contact={editing ?? undefined}
+          onClose={() => setEditing(undefined)}
+          // Adding (not editing): a person just added is not a customer yet, so show All people where they are listed.
+          onSaved={editing === null ? () => {
+            onAllPeopleChange(true);
+            setPage(1);
+          } : undefined}
+        />
       ) : null}
       {moving ? <MoveContactModal contact={moving} onClose={() => setMoving(null)} /> : null}
     </section>

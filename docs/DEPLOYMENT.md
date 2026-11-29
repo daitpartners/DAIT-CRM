@@ -673,11 +673,13 @@ release to live" with these additions; each step below names where it fits.
 
 Run steps 5 to 7 at a quiet time (evening or weekend). Mail synced for a company while it is being split can still
 land on the company lead; the next run moves it to the person's lead, so run `--apply` again until the dry run shows
-0 (step 7).
+0 (step 7). The worker is stopped from step 5 to step 7 (see step 5), so no mail syncs and no queued send goes out in
+that window; step 8 starts it again.
 
 1. **Back up first** (step 1 of "Deploying a release to live"), named `dait_crm-pre-lead-per-person.dump`. It is the
    only way to undo the split (see Rollback).
-2. **Check only migration 29 is pending** (after step 3, as `daitcrm` in `~/build/<sha>`; read only):
+2. **Check only migration 29 is pending, and that no person has two leads** (after step 3, as `daitcrm` in
+   `~/build/<sha>`; read only):
 
    ```
    node --env-file=$HOME/live/shared/.env node_modules/prisma/build/index.js migrate status --schema prisma/schema.prisma
@@ -686,6 +688,18 @@ land on the company lead; the next run moves it to the person's lead, so run `--
    It must list exactly one migration not yet applied, `20261228100000_lead_per_person` (it adds
    `contacts.customer_since` and a unique index so two leads never share a person; nothing is dropped). Anything else
    means stop and ask.
+
+   Then, as root (read only):
+
+   ```
+   sudo -u postgres psql -d dait_crm -c "SELECT contact_id, count(*) FROM leads WHERE contact_id IS NOT NULL GROUP BY 1 HAVING count(*)>1;"
+   ```
+
+   It must return **0 rows**. Each row is a person who is the contact of more than one lead, and migration 29's unique
+   index cannot be created while one exists, so the install would fail. If any row comes back, **stop: do not install.**
+   Send the owner the lead numbers of each person's leads (`SELECT number FROM leads WHERE contact_id = <id>;`, ids and
+   lead numbers only) and ask which lead keeps the person; switch the others to another person or to none in the CRM,
+   then run this check again until it returns 0 rows.
 3. **Install and check** (steps 4–5 of "Deploying a release to live"; the install applies migration 29).
 4. **Check no lead-mail backfill is running** (as root):
 
@@ -694,7 +708,31 @@ land on the company lead; the next run moves it to the person's lead, so run `--
    ```
 
    It must show 0 (a new lead or contact queues a search; wait a few minutes and check again).
-5. **Dry run of the split** (as `daitcrm`; counts only, never names, addresses or subjects):
+5. **Stop the worker, then the dry run of the split.** The dry run, and each company's transaction in step 6, hold the
+   timeline locks of that company's leads. A mail sync that logs a lead email meanwhile waits at most 5 seconds, then
+   gives up with a warning and stores the email without its timeline line. So stop the worker (it runs the mail sync)
+   first, as `daitcrm`:
+
+   ```
+   pm2 stop crm-live-worker
+   pm2 ls                                         # crm-live online, crm-live-worker stopped
+   ```
+
+   Sends queued in the CRM meanwhile wait in the queue and go out when the worker starts again (step 8). Then, as
+   root, the counts the owner needs to judge the dry run (read only, counts only):
+
+   ```
+   sudo -u postgres psql -d dait_crm -c "SELECT count(*) FROM contacts c WHERE NOT c.is_active AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id=c.id) AND EXISTS (SELECT 1 FROM leads l WHERE l.company_id=c.company_id);"
+   sudo -u postgres psql -d dait_crm -c "SELECT count(*) FROM contacts c WHERE c.business_email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = c.id) AND EXISTS (SELECT 1 FROM leads l WHERE l.company_id = c.company_id AND l.contact_id IS NULL AND l.business_email IS NOT NULL AND lower(trim(l.business_email)) = lower(trim(c.business_email)));"
+   ```
+
+   The first is the number of **inactive** people (deactivated contacts) who get a lead too: the split gives a lead to
+   every person without one at a company that has a lead, active or not. The second is the number of people who
+   already have a lead waiting for them: a lead of their company with no person and their email address. Those leads
+   are **linked** to the person (they keep their own status, owner and dates; the timeline gets a line
+   `Contact switched to …` by the system) instead of a second lead being created; they show as `linked=` below.
+
+   Then the dry run (as `daitcrm`; counts only, never names, addresses or subjects):
 
    ```
    cd ~/live/current/apps/api
@@ -702,12 +740,19 @@ land on the company lead; the next run moves it to the person's lead, so run `--
    ```
 
    Show the owner the line
-   `lead-split: dry run companies=… leads=… contacted=… emails=… lines=… tasks=… quotations=… recipients=… customers=…`
-   (expected about 28 companies and 70 leads; `contacted` new leads that start as Contacted because the team has
-   emailed them; `emails` emails moving to a person's own lead, copies in two mailboxes counted once; `lines` timeline
-   lines moving with them; `tasks` email follow-up tasks moving with their email; `quotations` and `recipients`
-   quotations and Mailer rows of the person; `customers` people of Won leads made customers, 0 today). The dry run makes
-   the same changes in a transaction it rolls back, so these are the numbers `--apply` will give.
+   `lead-split: dry run companies=… leads=… linked=… contacted=… emails=… lines=… tasks=… quotations=… recipients=… customers=…`
+   (expected about 28 companies and about 70 leads and linked together; `leads` new leads created; `linked` waiting
+   leads linked to their person, about the second count above; `contacted` new leads that start as Contacted because the
+   team has emailed them; `emails` emails moving to a person's own lead, copies in two mailboxes counted once; `lines`
+   timeline lines moving with them; `tasks` email follow-up tasks moving with their email; `quotations` and
+   `recipients` quotations and Mailer rows of the person; `customers` people of Won leads made customers, 0 today). The
+   dry run makes the same changes in a transaction it rolls back, so these are the numbers `--apply` will give. Notes
+   for the owner:
+   - People at a company that has **no lead at all** are skipped (they get no lead), so `leads=` plus `linked=` can be
+     below 70.
+   - The dry run uses up one Lead ID number for each lead it would create (about 70): the number sequence is not rolled
+     back with the rest. So the leads `--apply` creates, and every lead after them, skip about 70 LD numbers. Nothing
+     else is affected; Lead IDs only need to be unique.
 6. **The split** — with the owner's OK, check the backfill count of step 4 is still 0, then:
 
    ```
@@ -717,10 +762,23 @@ land on the company lead; the next run moves it to the person's lead, so run `--
    It prints the same line with `applied`. It commits one company at a time; if it stops with an error, the companies
    already done stay done and running it again carries on with the rest. Every move is "to the person's own lead", so
    a run repeats only what is still left to do.
-7. **Run again until it shows 0**: the dry run again (step 5's command) must show `companies=0 leads=0 … customers=0`.
-   A few `emails=`/`lines=` (mail that arrived during step 6) is normal: run `--apply` once more, then the dry run must
-   show 0 everywhere.
-8. **Check KPMG**: the Leads list shows a lead for Elaine Reyes under KPMG, owned like LD-1407 and Contacted; its
+7. **Run again until it shows 0**: the dry run again (step 5's `lead-split.js` command) must show
+   `companies=0 leads=0 linked=0 … customers=0`. With the worker stopped no new mail arrives, so it should be 0 at
+   once; if a few `emails=`/`lines=` remain, run `--apply` once more, then the dry run must show 0 everywhere.
+8. **Start the worker, then the timeline safety net** (as `daitcrm`):
+
+   ```
+   pm2 start crm-live-worker
+   pm2 ls                                         # crm-live and crm-live-worker both online
+   cd ~/live/current/apps/api
+   node --env-file=$HOME/live/shared/.env dist/cli/lead-mail-timeline.js
+   ```
+
+   The last command is the dry run of the lead mail timeline (see "Lead mail timeline: deploy runbook", step 4): it
+   puts on the timeline any lead email stored without its line (for example one a sync stored while a lock was held).
+   If its line `lead-mail-timeline: dry run examined=… lines=… leads=… contacted=…` shows `lines=0`, nothing is
+   needed. If `lines=` is above 0, run it with `--apply`, then the dry run again: it must show `lines=0`.
+9. **Check KPMG**: the Leads list shows a lead for Elaine Reyes under KPMG, owned like LD-1407 and Contacted; its
    timeline starts with `Split from LD-1407` and shows Carlos's `Email sent · …` and her reply. LD-1407 stays Amanda
    Soendoro's lead with the company history (created, assignment, notes).
 
@@ -732,11 +790,31 @@ pm2 startOrReload ~/live/current/deploy/ecosystem.config.cjs --only crm-live,crm
 curl -s http://127.0.0.1:3090/api/health      # shows caf3ba3
 ```
 
-Migration 29 stays: it only adds a column and an index, and `caf3ba3` runs on it (Switch contact to a person who
-already has their own lead is then refused with an error, which is what the new rule wants anyway). The split leads,
-and the mail, lines, tasks, quotations and Mailer rows moved to them, stay too: `caf3ba3` shows them as ordinary leads.
-To undo the split itself, restore `dait_crm-pre-lead-per-person.dump` (see "Restoring"). That loses everything written
-since the backup (new mail links, edits, tasks), so ask the owner first.
+Migration 29 stays (a rollback does not undo migrations): `contacts.customer_since` is simply unused by `caf3ba3`,
+but the unique index `leads_contact_id_unique` gets in its way. After the split nearly every company's primary contact
+has a lead of their own, and `caf3ba3` gives a new lead the company's primary contact without checking that, so
+**New lead** or **Choose company** at an existing company, and imports of leads for existing companies, fail with an
+error (a database unique violation, shown as a 500). Switch contact to a person who already has their own lead is
+refused too. A rollback of a few minutes can live with that. **For anything longer, drop the index** (as root, right
+after switching back):
+
+```
+sudo -u postgres psql -d dait_crm -c "DROP INDEX leads_contact_id_unique;"
+```
+
+**Before rolling forward again, re-create it** (as root). `prisma migrate deploy` will not do it, since migration 29
+stays recorded as applied. The re-create only succeeds if no person got a second lead meanwhile, so first run step 2's
+check (`SELECT contact_id, count(*) … HAVING count(*)>1;`): it must return 0 rows; if not, stop and ask the owner which
+lead keeps each person, as in step 2. Then:
+
+```
+sudo -u postgres psql -d dait_crm -c "CREATE UNIQUE INDEX leads_contact_id_unique ON leads(contact_id) WHERE contact_id IS NOT NULL;"
+```
+
+and install the new release as usual. The split leads, and the mail, lines, tasks, quotations and Mailer rows moved to
+them, stay after a rollback: `caf3ba3` shows them as ordinary leads. To undo the split itself, restore
+`dait_crm-pre-lead-per-person.dump` (see "Restoring"). That loses everything written since the backup (new mail links,
+edits, tasks), so ask the owner first.
 
 ## One-time steps after a release
 
@@ -802,9 +880,10 @@ All of these have already been run on live, except those marked "not yet run"; t
   `dait_crm-pre-lead-per-person.dump` first): `cd ~/live/current/apps/api && node --env-file=$HOME/live/shared/.env
   dist/cli/lead-split.js` (dry run: the same changes in a transaction it rolls back, so its counts are what `--apply`
   does), then with `--apply`; any other argument is rejected with exit 1. Gives each person without a lead their own
-  lead with their emails, timeline lines, email follow-up tasks, quotations and Mailer rows, and makes the people of
-  Won leads customers. Run `--apply` again until the dry run shows 0 everywhere (mail that arrived during a run is
-  moved by the next one). Details in "One lead per person: deploy runbook", steps 4–7.
+  lead (or links a lead of their company with their address and no person: `linked=`) with their emails, timeline
+  lines, email follow-up tasks, quotations and Mailer rows, and makes the people of Won leads customers. Stop
+  `crm-live-worker` first and start it after. Run `--apply` again until the dry run shows 0 everywhere, then the
+  `lead-mail-timeline.js` safety net. Details in "One lead per person: deploy runbook", steps 4–8.
 
 ## Setting the server up from scratch (reference)
 

@@ -121,7 +121,7 @@ async function kpmg() {
 
 const run = (apply: boolean, lines: string[] = []) => splitLeads(prisma, { apply, log: (l) => lines.push(l) });
 const leadOf = (contactId: number) => prisma.lead.findFirstOrThrow({ where: { contactId } });
-const ZERO = { companies: 0, leads: 0, contacted: 0, emails: 0, lines: 0, tasks: 0, quotations: 0, recipients: 0, customers: 0 };
+const ZERO = { companies: 0, leads: 0, linked: 0, contacted: 0, emails: 0, lines: 0, tasks: 0, quotations: 0, recipients: 0, customers: 0 };
 
 describe('lead-split', () => {
   test("creates one lead per person without a lead, keeping the main lead's created date and owner", async () => {
@@ -131,8 +131,8 @@ describe('lead-split', () => {
 
     const counts = await run(true, out);
 
-    expect(counts).toEqual({ companies: 1, leads: 2, contacted: 1, emails: 2, lines: 3, tasks: 1, quotations: 1, recipients: 1, customers: 0 });
-    expect(out).toEqual(['lead-split: applied companies=1 leads=2 contacted=1 emails=2 lines=3 tasks=1 quotations=1 recipients=1 customers=0']);
+    expect(counts).toEqual({ companies: 1, leads: 2, linked: 0, contacted: 1, emails: 2, lines: 3, tasks: 1, quotations: 1, recipients: 1, customers: 0 });
+    expect(out).toEqual(['lead-split: applied companies=1 leads=2 linked=0 contacted=1 emails=2 lines=3 tasks=1 quotations=1 recipients=1 customers=0']);
     const elaine = await leadOf(f.elaine.id);
     const nicole = await leadOf(f.nicole.id);
     for (const [lead, email] of [[elaine, ELAINE], [nicole, NICOLE]] as const) {
@@ -252,8 +252,8 @@ describe('lead-split', () => {
 
     const predicted = await run(false, dry);
 
-    expect(predicted).toEqual({ companies: 1, leads: 2, contacted: 1, emails: 2, lines: 3, tasks: 1, quotations: 1, recipients: 1, customers: 0 });
-    expect(dry).toEqual(['lead-split: dry run companies=1 leads=2 contacted=1 emails=2 lines=3 tasks=1 quotations=1 recipients=1 customers=0']);
+    expect(predicted).toEqual({ companies: 1, leads: 2, linked: 0, contacted: 1, emails: 2, lines: 3, tasks: 1, quotations: 1, recipients: 1, customers: 0 });
+    expect(dry).toEqual(['lead-split: dry run companies=1 leads=2 linked=0 contacted=1 emails=2 lines=3 tasks=1 quotations=1 recipients=1 customers=0']);
     expect(await snapshot()).toEqual(before);
     expect(await run(true)).toEqual(predicted);
   });
@@ -269,6 +269,62 @@ describe('lead-split', () => {
     }
     expect((await prisma.leadActivity.findUniqueOrThrow({ where: { id: f.sentLine.id } })).leadId).toBe(byHand.id);
     expect((await prisma.task.findUniqueOrThrow({ where: { id: f.task.id } })).leadId).toBe(byHand.id);
+    expect(await run(true)).toEqual(ZERO);
+  });
+
+  test('a hand-added target with its own follow-up keeps its date and its follow_up task; the company lead\'s date is still cleared', async () => {
+    const f = await kpmg();
+    const own = new Date('2026-12-03T00:00:00Z');
+    const byHand = await makeLead({ companyId: f.company.id, contactId: f.elaine.id, companyName: 'KPMG', status: 'New', assignedToId: f.carlos.id, nextFollowUp: own });
+    const ownTask = await prisma.task.create({
+      data: { leadId: byHand.id, origin: 'follow_up', title: 'Follow up · KPMG', dueDate: own, assignedToId: f.carlos.id },
+    });
+
+    await run(true);
+
+    // The moved email follow-up task is on the hand-added lead; its own date and follow_up task are untouched.
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: f.task.id } })).leadId).toBe(byHand.id);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: byHand.id } })).nextFollowUp).toEqual(own);
+    expect(await prisma.task.findMany({ where: { leadId: byHand.id, origin: 'follow_up' }, select: { id: true, dueDate: true, isDone: true } }))
+      .toEqual([{ id: ownTask.id, dueDate: own, isDone: false }]);
+    expect(await prisma.auditLog.count({ where: { entityType: 'lead', entityId: String(byHand.id), action: 'update' } })).toBe(0);
+    // The company lead no longer keeps a reminder for the conversation that left.
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: f.main.id } })).nextFollowUp).toBeNull();
+    expect(await prisma.task.count({ where: { leadId: f.main.id, origin: 'follow_up' } })).toBe(0);
+  });
+
+  test("a contactless company lead carrying a person's address is linked to them, not duplicated; a re-run gives 0", async () => {
+    const f = await kpmg();
+    const due = new Date('2026-12-09T00:00:00Z');
+    // Two leads with Elaine's address and no person: a closed one (lower id) and an open one, which is the one linked.
+    const closed = await makeLead({ companyId: f.company.id, companyName: 'KPMG', status: 'Lost', businessEmail: ELAINE });
+    const waiting = await makeLead({
+      companyId: f.company.id, companyName: 'KPMG', status: 'Contacted', assignedToId: f.deepak.id, businessEmail: ' Elaine@KPMG.com ', nextFollowUp: due,
+    });
+    const out: string[] = [];
+
+    const counts = await run(true, out);
+
+    expect(counts).toEqual({ companies: 1, leads: 1, linked: 1, contacted: 0, emails: 2, lines: 3, tasks: 1, quotations: 1, recipients: 1, customers: 0 });
+    expect(out).toEqual(['lead-split: applied companies=1 leads=1 linked=1 contacted=0 emails=2 lines=3 tasks=1 quotations=1 recipients=1 customers=0']);
+    expect(await prisma.lead.count({ where: { contactId: f.elaine.id } })).toBe(1);
+    // It keeps its own status, owner and date.
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: waiting.id } }))
+      .toMatchObject({ contactId: f.elaine.id, status: 'Contacted', assignedToId: f.deepak.id, nextFollowUp: due });
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: closed.id } })).contactId).toBeNull();
+    // Traceable: a system timeline line and an audit row, as when a person is added for a waiting lead.
+    expect(await prisma.leadActivity.findMany({ where: { leadId: waiting.id, activityType: 'assign' }, select: { title: true, byUserId: true } }))
+      .toEqual([{ title: 'Contact switched to Elaine Reyes', byUserId: null }]);
+    expect(await prisma.auditLog.findFirst({ where: { entityType: 'lead', entityId: String(waiting.id), action: 'update', after: { path: ['contactId'], equals: f.elaine.id } } }))
+      .toMatchObject({ userId: null, before: { contactId: null } });
+    // Her mail and the follow-up task go to the linked lead.
+    for (const r of [f.sent, f.copy, f.reply]) {
+      expect(await prisma.emailMessage.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ leadId: waiting.id, contactId: f.elaine.id });
+    }
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: f.task.id } })).leadId).toBe(waiting.id);
+    expect(await prisma.lead.count()).toBe(4); // main, closed, waiting, Nicole's new lead
+
+    expect(await run(false)).toEqual(ZERO);
     expect(await run(true)).toEqual(ZERO);
   });
 

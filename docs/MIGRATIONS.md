@@ -44,11 +44,17 @@ previous release keeps working against it. Release shas are the commits that wer
   running the previous release kept working during the deploy. It is no longer in `prisma/schema.prisma` and nothing
   reads or writes it. Drop it in a later migration:
   `ALTER TABLE "enrichment_settings" DROP COLUMN "claude_monthly_cap_usd";`
+- `leads_contact_id_unique` (migration 29, `20261228100000_lead_per_person`) is a **partial** unique index
+  (`ON leads(contact_id) WHERE contact_id IS NOT NULL`: two leads never share a person; leads without a person are not
+  limited). Prisma cannot express a partial index in `prisma/schema.prisma`, so it is in the migration SQL only, like
+  `contacts_one_primary_per_company` (migration 4). **`prisma migrate dev` / `migrate diff` will propose dropping it:**
+  when you generate a migration, check the SQL and delete any `DROP INDEX "leads_contact_id_unique";` (or
+  `contacts_one_primary_per_company`) line before committing. Dropping it lets two leads share a person again.
 - `enrichment_runs.cost_usd` is still in the schema but always 0 (Claude Code runs on a subscription, with no per-call
   price).
 
 ## Adding a migration
 
 Change `prisma/schema.prisma`, then `npm run db:migrate -w apps/api -- --name <name>` (`prisma migrate dev`) against a local database, check the generated
-SQL, and commit the folder. Keep it backward-compatible (add nullable or defaulted columns; drop columns only one release
+SQL (delete any line that drops the partial indexes listed under "Known leftover"), and commit the folder. Keep it backward-compatible (add nullable or defaulted columns; drop columns only one release
 after the code stopped using them), because migrations run before the switch and a rollback does not undo them.

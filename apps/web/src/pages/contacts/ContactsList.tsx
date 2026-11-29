@@ -175,7 +175,16 @@ export function ContactsList() {
           ) : null}
         </section>
       </div>
-      {adding ? <ContactModal onClose={() => setAdding(false)} /> : null}
+      {adding ? (
+        <ContactModal
+          onClose={() => setAdding(false)}
+          // A person just added is not a customer yet: show All people, so they do not seem to vanish.
+          onSaved={() => {
+            setAllPeople(true);
+            update({ page: undefined });
+          }}
+        />
+      ) : null}
     </>
   );
 }

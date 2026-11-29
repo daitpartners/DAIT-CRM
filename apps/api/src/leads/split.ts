@@ -1,7 +1,10 @@
 /**
  * One-time split for one lead per person (CLI `cli/lead-split.ts`, run after the release is installed, again until it
  * shows 0; spec section 3). For each company that has a lead:
- *  1. Each of its contacts (active or not) with no lead of their own gets one, made from the company's main lead
+ *  1. Each of its contacts (active or not) with no lead of their own gets one. A lead of the company with no person
+ *     whose business email is the contact's address (trimmed, any case) is linked to them, as adding the person does
+ *     (`linkWaitingLead`: an open, unarchived one first, then the lowest id; it keeps its status, owner and dates; a
+ *     system line "Contact switched to …" and an audit row). Else one is made from the company's main lead
  *     (`createLeadForPerson`): the main lead's owner, creator and created date, status Contacted when a stored email
  *     from a team member to the person's address exists, else New, a first line "Split from LD-…" (system, dated now)
  *     and an assignment row "split from LD-…" (by: system).
@@ -11,7 +14,7 @@
  *     goes with it, and `contact_id` becomes the person. Rows with no company person with a lead stay.
  *  3. The `email` timeline lines related to a moved row, and the email follow-up tasks made from a moved row (found
  *     through the task's create audit row, `after.emailMessageId`, written by the send), move with it. A moved task
- *     that stood in for its old lead's next follow-up takes the date with it (`moveFollowUp`).
+ *     that stood in for its old lead's next follow-up takes the date with it when the new lead has none (`moveFollowUp`).
  *  4. Quotations and Mailer recipients whose contact has a lead at the company move to that lead, with the timeline
  *     lines related to the quotation.
  * Company-level lines, other tasks, projects and calendar events stay. Finally the person of every Won lead who is not
@@ -23,8 +26,8 @@
  * `--apply` does. Counts are actual changes, so a run with nothing left to do reports 0 everywhere. Logs counts only
  * (never names, addresses or subjects).
  */
-import { Prisma, type PrismaClient } from '@prisma/client';
-import { isClosedStatus } from '@dait-crm/shared';
+import { Prisma, type Contact, type PrismaClient } from '@prisma/client';
+import { CLOSED_STATUSES, isClosedStatus } from '@dait-crm/shared';
 import { audit } from '../audit.js';
 import { normaliseAddress } from '../mail/leadMail.js';
 import { personAddress } from '../mail/leadPanel.js';
@@ -39,6 +42,8 @@ export interface SplitCounts {
   companies: number;
   /** Leads created. */
   leads: number;
+  /** Leads of the company with no person, linked to the person with their address (instead of creating one). */
+  linked: number;
   /** New leads that start as Contacted. */
   contacted: number;
   /** Emails moved (copies of one email, by internet message id, count once). */
@@ -142,9 +147,11 @@ const sameDay = (a: Date | null, b: Date | null) => a !== null && b !== null && 
 /**
  * The follow-up date follows the conversation: when the moved email follow-up task `task` stood in for its old lead
  * `fromId`'s next follow-up (due that day) and nothing open on that lead is due that day any more (another email
- * follow-up task or a follow-up task), the new lead `toId` takes the date (unless closed), the old lead's is cleared
- * (audited, by the system), and both leads' follow-up tasks are re-synced. Otherwise the old lead keeps its date and
- * neither lead is touched, so the split never creates a follow-up task on the old lead.
+ * follow-up task or a follow-up task), the old lead's date is cleared (audited, by the system) and its follow-up task
+ * re-synced, and the new lead `toId` takes the date when it has none (and is open), with its follow-up task re-synced. A
+ * new lead that has its own date (one added by hand before the split) keeps it and its own follow-up task: the moved
+ * task is still on it. Otherwise the old lead keeps its date and neither lead is touched, so the split never creates a
+ * follow-up task on the old lead.
  */
 async function moveFollowUp(tx: Tx, task: { id: number; dueDate: Date; isDone: boolean }, fromId: number, toId: number): Promise<void> {
   if (task.isDone) return;
@@ -161,7 +168,7 @@ async function moveFollowUp(tx: Tx, task: { id: number; dueDate: Date; isDone: b
   });
   await syncFollowUpTask(tx, clearedFrom);
   const to = await tx.lead.findUniqueOrThrow({ where: { id: toId } });
-  if (to.archivedAt === null && !isClosedStatus(to.status)) {
+  if (to.nextFollowUp === null && to.archivedAt === null && !isClosedStatus(to.status)) {
     const datedTo = await tx.lead.update({ where: { id: toId }, data: { nextFollowUp: task.dueDate } });
     await audit(tx, {
       entityType: 'lead', entityId: toId, action: 'update', userId: null,
@@ -169,6 +176,30 @@ async function moveFollowUp(tx: Tx, task: { id: number; dueDate: Date; isDone: b
     });
     await syncFollowUpTask(tx, datedTo);
   }
+}
+
+/**
+ * Links `person` to a lead of their company with no person whose business email is their address (lower(trim()) on
+ * both sides), as POST /contacts does for a person added later (`linkNewPerson`): an open, unarchived lead first, then
+ * the lowest id. The lead keeps its status, owner and dates; Do not email when the person is unsubscribed; a line
+ * "Contact switched to …" and an audit row, both by the system. Returns the lead's id, or null when there is none.
+ */
+async function linkWaitingLead(tx: Tx, person: Contact, address: string): Promise<number | null> {
+  if (address === '') return null;
+  const [waiting] = await tx.$queryRaw<{ id: number }[]>`
+    SELECT l.id FROM leads l
+    WHERE l.company_id = ${person.companyId} AND l.contact_id IS NULL
+      AND l.business_email IS NOT NULL AND lower(trim(l.business_email)) = ${address}
+    ORDER BY (l.archived_at IS NULL AND l.status <> ALL(${[...CLOSED_STATUSES]}::text[])) DESC, l.id ASC
+    LIMIT 1`;
+  if (!waiting) return null;
+  await tx.lead.update({ where: { id: waiting.id }, data: { contactId: person.id, ...(person.unsubscribedAt ? { doNotEmail: true } : {}) } });
+  const name = `${person.firstName} ${person.lastName}`.trim();
+  await tx.leadActivity.create({ data: { leadId: waiting.id, activityType: 'assign', title: `Contact switched to ${name}`, byUserId: null } });
+  await audit(tx, {
+    entityType: 'lead', entityId: waiting.id, action: 'update', userId: null, before: { contactId: null }, after: { contactId: person.id, linkedBySplit: true },
+  });
+  return waiting.id;
 }
 
 async function splitCompany(tx: Tx, companyId: number, senders: Map<string, number>, counts: SplitCounts): Promise<void> {
@@ -187,6 +218,11 @@ async function splitCompany(tx: Tx, companyId: number, senders: Map<string, numb
   const created: number[] = [];
   for (const person of people) {
     const address = normaliseAddress(person.businessEmail ?? '');
+    const linked = await linkWaitingLead(tx, person, address);
+    if (linked !== null) {
+      counts.linked += 1;
+      continue;
+    }
     const contacted = address !== '' && (await teamEmailed(tx, address, senderList));
     const lead = await createLeadForPerson(tx, person, {
       createdById: main!.createdById, status: contacted ? 'Contacted' : 'New', createdAt: main!.createdAt, note: `split from ${main!.number}`,
@@ -328,7 +364,7 @@ async function markWonCustomers(tx: Tx, counts: SplitCounts): Promise<void> {
 }
 
 async function splitAll(db: PrismaClient | Tx, inTx: (fn: (tx: Tx) => Promise<void>) => Promise<void>): Promise<SplitCounts> {
-  const counts: SplitCounts = { companies: 0, leads: 0, contacted: 0, emails: 0, lines: 0, tasks: 0, quotations: 0, recipients: 0, customers: 0 };
+  const counts: SplitCounts = { companies: 0, leads: 0, linked: 0, contacted: 0, emails: 0, lines: 0, tasks: 0, quotations: 0, recipients: 0, customers: 0 };
   const senders = await teamSenders(db);
   for (const companyId of await companiesToScan(db)) await inTx((tx) => splitCompany(tx, companyId, senders, counts));
   await inTx((tx) => markWonCustomers(tx, counts));
@@ -352,7 +388,7 @@ export async function splitLeads(db: PrismaClient, opts: { apply: boolean; log: 
     counts = predicted!;
   }
   opts.log(
-    `lead-split: ${opts.apply ? 'applied' : 'dry run'} companies=${counts.companies} leads=${counts.leads} contacted=${counts.contacted} `
+    `lead-split: ${opts.apply ? 'applied' : 'dry run'} companies=${counts.companies} leads=${counts.leads} linked=${counts.linked} contacted=${counts.contacted} `
       + `emails=${counts.emails} lines=${counts.lines} tasks=${counts.tasks} quotations=${counts.quotations} `
       + `recipients=${counts.recipients} customers=${counts.customers}`,
   );

@@ -211,6 +211,25 @@ describe('one lead per person: mail goes to the lead of the person in it (28 Nov
     })).toEqual({ leadId: elaine.lead.id, contactId: elaine.contact.id, companyId: company.id });
   });
 
+  test('a saved person address with stray spaces still finds their lead (trimmed, any case)', async () => {
+    const user = await rep();
+    const { company } = await storedOnCompanyLead(user);
+    const elaine = await personWithLead(company.id, '  Elaine@Acme.com ');
+    const amanda = await personWithLead(company.id, 'amanda@acme.com');
+    // In the stored conversation (company lead): the person in it.
+    expect(await matchMail(prisma, user, {
+      threadId: 'conv-p', counterparts: ['elaine@acme.com'], ownAddress: own,
+      message: { from: 'elaine@acme.com', to: [own], cc: [] },
+    })).toEqual({ leadId: elaine.lead.id, contactId: elaine.contact.id, companyId: company.id });
+    // A new conversation: the sender's lead, not the more recently updated one of the person in Cc.
+    await touch(elaine.lead.id, '2026-11-01T00:00:00Z');
+    await touch(amanda.lead.id, '2026-11-20T00:00:00Z');
+    expect(await matchMail(prisma, user, {
+      threadId: null, counterparts: ['elaine@acme.com', 'amanda@acme.com'], ownAddress: own,
+      message: { from: 'elaine@acme.com', to: [own], cc: ['amanda@acme.com'] },
+    })).toEqual({ leadId: elaine.lead.id, contactId: elaine.contact.id, companyId: company.id });
+  });
+
   test('a message with two company people each with a lead links by sender, then To, then Cc', async () => {
     const user = await rep();
     const { company } = await storedOnCompanyLead(user);

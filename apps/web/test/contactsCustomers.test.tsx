@@ -44,6 +44,12 @@ function stubApi(people: ContactSummary[]) {
       const items = only ? people.filter((p) => p.customerSince) : people;
       return Response.json({ items, total: items.length, page: 1, pageSize: 25 });
     }
+    if (method === 'POST' && url === '/api/contacts') {
+      const body = JSON.parse(String(init!.body)) as Partial<ContactSummary>;
+      const added = person(90, body.firstName ?? 'New', body.lastName ?? 'Person');
+      people.push(added);
+      return Response.json({ ...added, leadId: 70 });
+    }
     if (method === 'PATCH' && url.startsWith('/api/contacts/')) {
       const id = Number(url.split('/').pop());
       return Response.json({ ...people.find((p) => p.id === id), ...(init?.body ? JSON.parse(String(init.body)) : {}) });
@@ -56,6 +62,9 @@ function stubApi(people: ContactSummary[]) {
     if (url.endsWith('/pipeline')) return Response.json({ byStatus: [], open: 0, won: 0, lost: 0 });
     if (url.includes('/activities')) return Response.json({ items: [], total: 0, page: 1, pageSize: 20, summary: null });
     if (url.endsWith('/projects')) return Response.json({ items: [], isClient: false });
+    if (url.startsWith('/api/companies?')) {
+      return Response.json({ items: [{ ...company, status: 'Active' }], total: 1, page: 1, pageSize: 100 });
+    }
     if (url.startsWith('/api/companies')) return Response.json({ items: [], total: 0, page: 1, pageSize: 25 });
     return Response.json({});
   }));
@@ -126,6 +135,26 @@ describe('Contacts screen (/contacts)', () => {
     expect(await screen.findByText('No customers yet. Switch to All people to see everyone.')).toBeVisible();
   });
 
+  it('adding a contact in Customers switches to All people, so the new person shows (they are not a customer yet)', async () => {
+    const calls = stubApi([CARA, PETE]);
+    const user = userEvent.setup();
+    render(<Wrap qc={makeClient()}><ContactsList /></Wrap>);
+    expect(await screen.findByText('Cara Won')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Add contact' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add contact' });
+    await user.click(within(dialog).getByRole('combobox', { name: /Company/ }));
+    await user.click(await within(dialog).findByRole('option', { name: /Meridian Textiles/ }));
+    await user.type(within(dialog).getByLabelText(/^First name/), 'Layla');
+    await user.type(within(dialog).getByLabelText(/^Last name/), 'Haddad');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Layla Haddad')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'All people' })).toHaveAttribute('aria-pressed', 'true');
+    expect(listUrls(calls).at(-1)!.get('customers')).toBeNull();
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/contacts')).toBe(true);
+  });
+
   it('remembers All people for the next visit', async () => {
     localStorage.setItem(VIEW_KEY, '1');
     const calls = stubApi([CARA, PETE]);
@@ -169,6 +198,40 @@ describe('Company page, Contacts tab', () => {
     stubApi([PETE]);
     render(<Wrap qc={makeClient()}><Tab /></Wrap>);
     expect(await screen.findByText('No customers yet. Switch to All people to see everyone.')).toBeVisible();
+  });
+
+  it('adding a contact in Customers switches to All people, so the new person shows', async () => {
+    const calls = stubApi([CARA, PETE]);
+    const user = userEvent.setup();
+    render(<Wrap qc={makeClient()}><Tab /></Wrap>);
+    expect(await screen.findByText('Cara Won')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Add contact' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add contact' });
+    await user.type(within(dialog).getByLabelText(/^First name/), 'Layla');
+    await user.type(within(dialog).getByLabelText(/^Last name/), 'Haddad');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Layla Haddad')).toBeVisible();
+    expect(within(screen.getByRole('group', { name: 'Contacts view' })).getByRole('button', { name: 'All people' })).toHaveAttribute('aria-pressed', 'true');
+    expect(listUrls(calls).at(-1)!.get('customers')).toBeNull();
+  });
+
+  it('editing a contact in Customers stays on Customers', async () => {
+    const calls = stubApi([CARA, PETE]);
+    const user = userEvent.setup();
+    render(<Wrap qc={makeClient()}><Tab /></Wrap>);
+    const cara = (await screen.findByText('Cara Won')).closest('tr')!;
+
+    await user.click(within(cara).getByRole('button', { name: 'Edit Cara Won' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit contact' });
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit contact' })).toBeNull());
+    expect(calls.some((c) => c.method === 'PATCH' && c.url === '/api/contacts/1')).toBe(true);
+
+    expect(within(screen.getByRole('group', { name: 'Contacts view' })).getByRole('button', { name: 'Customers' })).toHaveAttribute('aria-pressed', 'true');
+    expect(listUrls(calls).at(-1)!.get('customers')).toBe('1');
+    expect(screen.queryByText('Pete Prospect')).toBeNull();
   });
 
   it('every action (edit, make primary, move, deactivate) works in All people', async () => {

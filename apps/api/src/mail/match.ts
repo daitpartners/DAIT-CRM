@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { CLOSED_STATUSES, domainOf, isFreeMail } from '@dait-crm/shared';
 import type { AuthUser } from '../plugins/auth.js';
 import { activeUser, leadWhere } from '../leads/visibility.js';
@@ -159,11 +159,12 @@ async function personLink(
   if (addresses.length === 0) return null;
   const [team, saved] = await Promise.all([
     teamSenders(db),
-    db.contact.findMany({
-      where: { ...(companyId !== null ? { companyId } : {}), businessEmail: { in: addresses, mode: 'insensitive' } },
-      select: { id: true, companyId: true, businessEmail: true },
-      orderBy: [{ isActive: 'desc' }, { id: 'asc' }],
-    }),
+    // Stored addresses compare trimmed, any case (lower(trim()), as the split and the other mail rules do).
+    db.$queryRaw<{ id: number; companyId: number; businessEmail: string }[]>`
+      SELECT c.id, c.company_id AS "companyId", c.business_email AS "businessEmail" FROM contacts c
+      WHERE c.business_email IS NOT NULL AND lower(trim(c.business_email)) = ANY(${addresses}::text[])
+        ${companyId !== null ? Prisma.sql`AND c.company_id = ${companyId}` : Prisma.empty}
+      ORDER BY c.is_active DESC, c.id ASC`,
   ]);
   const contactAt = new Map<string, { id: number; companyId: number }>();
   for (const s of saved) {
