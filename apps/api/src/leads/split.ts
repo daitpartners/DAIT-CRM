@@ -1,26 +1,30 @@
 /**
- * One-time split for one lead per person (CLI `cli/lead-split.ts`, run once after the release is installed; spec
- * section 3). For each company that has a lead, each of its contacts (active or not) with no lead of their own gets
- * one, made from the company's main lead (`createLeadForPerson`): the main lead's owner, creator and created date,
- * status Contacted when a stored email from a team member to the person's address exists, else New, a first line
- * "Split from LD-…" (system, dated now) and an assignment row "split from LD-…" (by: system). Then that person's
- * history follows them from the company's leads to their new lead:
- *  - every stored email whose person (lead panel rule, `personAddress`: sender, then first To, then first Cc, among the
- *    company's contacts, team addresses never) is a person who got a lead now, with every other copy of that email
- *    (same internet message id) on the company's leads, and `contact_id` = the person;
- *  - the `email` timeline lines related to a moved row, and the email follow-up tasks made from a moved row (found
- *    through the task's create audit row, `after.emailMessageId`, written by the send); each touched lead's follow-up
- *    task is re-synced (`syncFollowUpTask`);
- *  - quotations and Mailer recipients whose contact is the person, with the timeline lines related to the quotation.
- * Mail of the main lead's own person, of a person who already had a lead, or with no company person stays, as do
- * company-level lines, other tasks, projects and calendar events. Finally the person of every Won lead who is not a
- * customer yet becomes one (`markCustomer`).
+ * One-time split for one lead per person (CLI `cli/lead-split.ts`, run after the release is installed, again until it
+ * shows 0; spec section 3). For each company that has a lead:
+ *  1. Each of its contacts (active or not) with no lead of their own gets one, made from the company's main lead
+ *     (`createLeadForPerson`): the main lead's owner, creator and created date, status Contacted when a stored email
+ *     from a team member to the person's address exists, else New, a first line "Split from LD-…" (system, dated now)
+ *     and an assignment row "split from LD-…" (by: system).
+ *  2. Every email row on one of the company's leads goes to the company lead of its person (lead panel rule,
+ *     `personAddress`: sender, then first To, then first Cc, among the company's contacts, team addresses never), when
+ *     that is not the lead it is on; every other copy of that email (same internet message id) on the company's leads
+ *     goes with it, and `contact_id` becomes the person. Rows with no company person with a lead stay.
+ *  3. The `email` timeline lines related to a moved row, and the email follow-up tasks made from a moved row (found
+ *     through the task's create audit row, `after.emailMessageId`, written by the send), move with it. A moved task
+ *     that stood in for its old lead's next follow-up takes the date with it (`moveFollowUp`).
+ *  4. Quotations and Mailer recipients whose contact has a lead at the company move to that lead, with the timeline
+ *     lines related to the quotation.
+ * Company-level lines, other tasks, projects and calendar events stay. Finally the person of every Won lead who is not
+ * a customer yet becomes one (`markCustomer`).
  *
- * `--apply` commits one transaction per company (and one for the customers); the dry run makes exactly the same
- * writes in one transaction and rolls it back, so its counts are what `--apply` does. Logs counts only (never names,
- * addresses or subjects). Safe to run again: a second run creates 0 and moves 0.
+ * Every move is "to the person's own lead", so it holds again on a re-run: mail stored for a company while it was being
+ * split (on the company lead) is moved by the next run. `--apply` commits one transaction per company (and one for the
+ * customers); the dry run makes exactly the same writes in one transaction and rolls it back, so its counts are what
+ * `--apply` does. Counts are actual changes, so a run with nothing left to do reports 0 everywhere. Logs counts only
+ * (never names, addresses or subjects).
  */
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { isClosedStatus } from '@dait-crm/shared';
 import { audit } from '../audit.js';
 import { normaliseAddress } from '../mail/leadMail.js';
 import { personAddress } from '../mail/leadPanel.js';
@@ -31,7 +35,7 @@ import { syncFollowUpTask } from './service.js';
 type Tx = Prisma.TransactionClient;
 
 export interface SplitCounts {
-  /** Companies that got at least one new lead. */
+  /** Companies where anything changed. */
   companies: number;
   /** Leads created. */
   leads: number;
@@ -72,12 +76,41 @@ export function parseSplitArgs(argv: string[]): { apply: boolean } | { error: st
   return { apply: argv.includes('--apply') };
 }
 
-/** Companies with at least one lead and at least one contact without a lead of their own, lowest id first. */
-async function companiesToSplit(db: PrismaClient | Tx): Promise<number[]> {
+/**
+ * Email row `e` (on lead `l`) may have to move: one of its participants (sender, To, Cc) is a contact of `l`'s company
+ * with a lead at that company other than `l`. A superset of the rows that move (the panel rule picks the exact person in
+ * code), so no row that has to move is missed and settled companies are not scanned.
+ */
+const ROW_CANDIDATE = Prisma.sql`EXISTS (
+  SELECT 1 FROM contacts c JOIN leads pl ON pl.contact_id = c.id
+  WHERE c.company_id = l.company_id AND pl.company_id = l.company_id AND pl.id <> e.lead_id
+    AND c.business_email IS NOT NULL
+    AND lower(trim(c.business_email)) IN (
+      SELECT lower(trim(p.addr)) FROM jsonb_array_elements_text(jsonb_build_array(e.from_address) || e.to_addresses || e.cc_addresses) AS p(addr)
+    )
+)`;
+
+/**
+ * Companies with work to do, lowest id first: at least one lead, and a contact without a lead of their own, an email
+ * row that may have to move (ROW_CANDIDATE), or a quotation or Mailer recipient on one of its leads whose contact has
+ * another lead there.
+ */
+async function companiesToScan(db: PrismaClient | Tx): Promise<number[]> {
   const rows = await db.$queryRaw<{ companyId: number }[]>`
-    SELECT DISTINCT c.company_id AS "companyId" FROM contacts c
+    SELECT c.company_id AS "companyId" FROM contacts c
     WHERE NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = c.id)
       AND EXISTS (SELECT 1 FROM leads l WHERE l.company_id = c.company_id)
+    UNION
+    SELECT l.company_id FROM email_messages e JOIN leads l ON l.id = e.lead_id
+    WHERE l.company_id IS NOT NULL AND ${ROW_CANDIDATE}
+    UNION
+    SELECT l.company_id FROM quotations q JOIN leads l ON l.id = q.lead_id
+    JOIN leads pl ON pl.contact_id = q.contact_id AND pl.company_id = l.company_id AND pl.id <> l.id
+    WHERE l.company_id IS NOT NULL
+    UNION
+    SELECT l.company_id FROM email_campaign_recipients r JOIN leads l ON l.id = r.lead_id
+    JOIN leads pl ON pl.contact_id = r.contact_id AND pl.company_id = l.company_id AND pl.id <> l.id
+    WHERE l.company_id IS NOT NULL
     ORDER BY 1`;
   return rows.map((r) => r.companyId);
 }
@@ -104,39 +137,76 @@ async function moveGrouped(target: Map<number, number>, move: (leadId: number, i
   for (const [leadId, ids] of byLead) await move(leadId, ids);
 }
 
+const sameDay = (a: Date | null, b: Date | null) => a !== null && b !== null && a.getTime() === b.getTime();
+
+/**
+ * The follow-up date follows the conversation: when the moved email follow-up task `task` stood in for its old lead
+ * `fromId`'s next follow-up (due that day) and nothing open on that lead is due that day any more (another email
+ * follow-up task or a follow-up task), the new lead `toId` takes the date (unless closed), the old lead's is cleared
+ * (audited, by the system), and both leads' follow-up tasks are re-synced. Otherwise the old lead keeps its date and
+ * neither lead is touched, so the split never creates a follow-up task on the old lead.
+ */
+async function moveFollowUp(tx: Tx, task: { id: number; dueDate: Date; isDone: boolean }, fromId: number, toId: number): Promise<void> {
+  if (task.isDone) return;
+  const from = await tx.lead.findUniqueOrThrow({ where: { id: fromId } });
+  if (!sameDay(from.nextFollowUp, task.dueDate)) return;
+  const remaining = await tx.task.count({
+    where: { leadId: fromId, isDone: false, dueDate: task.dueDate, origin: { in: ['email_follow_up', 'follow_up'] } },
+  });
+  if (remaining > 0) return;
+  const clearedFrom = await tx.lead.update({ where: { id: fromId }, data: { nextFollowUp: null } });
+  await audit(tx, {
+    entityType: 'lead', entityId: fromId, action: 'update', userId: null,
+    before: { nextFollowUp: from.nextFollowUp }, after: { nextFollowUp: null, movedWithTaskId: task.id, toLeadId: toId },
+  });
+  await syncFollowUpTask(tx, clearedFrom);
+  const to = await tx.lead.findUniqueOrThrow({ where: { id: toId } });
+  if (to.archivedAt === null && !isClosedStatus(to.status)) {
+    const datedTo = await tx.lead.update({ where: { id: toId }, data: { nextFollowUp: task.dueDate } });
+    await audit(tx, {
+      entityType: 'lead', entityId: toId, action: 'update', userId: null,
+      before: { nextFollowUp: to.nextFollowUp }, after: { nextFollowUp: task.dueDate, fromLeadId: fromId, taskId: task.id },
+    });
+    await syncFollowUpTask(tx, datedTo);
+  }
+}
+
 async function splitCompany(tx: Tx, companyId: number, senders: Map<string, number>, counts: SplitCounts): Promise<void> {
   const leadIds = (await tx.lead.findMany({ where: { companyId }, select: { id: true }, orderBy: { id: 'asc' } })).map((l) => l.id);
   if (leadIds.length === 0) return;
-  // The timeline lock of every lead whose lines may move, lowest id first (as logLeadMail takes one): a sync storing
-  // or logging a lead email for this company meanwhile waits for the split. The new leads are not visible to anyone
-  // until commit, so they need none.
+  // The timeline lock of every lead whose lines may move, lowest id first (as logLeadMail takes one): logging a lead
+  // email for this company waits for the split. (A row sync stores meanwhile lands on the company lead; the next run
+  // moves it.) The new leads are not visible to anyone until commit, so they need none.
   for (const id of leadIds) await lockLeadTimeline(tx, id);
-  const people = await tx.contact.findMany({ where: { companyId, leads: { none: {} } }, orderBy: { id: 'asc' } });
-  if (people.length === 0) return;
-  const main = (await mainLeadOf(tx, companyId))!;
-  const senderList = [...senders.keys()];
+  const before = { ...counts };
 
-  // 1. A lead for each person.
-  const leadOf = new Map<number, number>(); // contact id → new lead id
+  // 1. A lead for each person without one.
+  const people = await tx.contact.findMany({ where: { companyId, leads: { none: {} } }, orderBy: { id: 'asc' } });
+  const main = people.length > 0 ? (await mainLeadOf(tx, companyId))! : null;
+  const senderList = [...senders.keys()];
+  const created: number[] = [];
   for (const person of people) {
     const address = normaliseAddress(person.businessEmail ?? '');
     const contacted = address !== '' && (await teamEmailed(tx, address, senderList));
     const lead = await createLeadForPerson(tx, person, {
-      createdById: main.createdById, status: contacted ? 'Contacted' : 'New', createdAt: main.createdAt, note: `split from ${main.number}`,
+      createdById: main!.createdById, status: contacted ? 'Contacted' : 'New', createdAt: main!.createdAt, note: `split from ${main!.number}`,
     });
     // Its first line says where it came from, by the system (createLeadForPerson wrote "Lead created" by the creator).
     await tx.leadActivity.updateMany({
-      where: { leadId: lead.id, activityType: 'created' }, data: { title: `Split from ${main.number}`, byUserId: null },
+      where: { leadId: lead.id, activityType: 'created' }, data: { title: `Split from ${main!.number}`, byUserId: null },
     });
-    await audit(tx, { entityType: 'lead', entityId: lead.id, action: 'create', userId: null, after: { number: lead.number, contactId: person.id, splitFrom: main.number } });
-    leadOf.set(person.id, lead.id);
+    await audit(tx, { entityType: 'lead', entityId: lead.id, action: 'create', userId: null, after: { number: lead.number, contactId: person.id, splitFrom: main!.number } });
+    created.push(lead.id);
     counts.leads += 1;
     if (contacted) counts.contacted += 1;
   }
-  counts.companies += 1;
+  const allLeadIds = [...leadIds, ...created];
 
-  // 2. Mail: the person in each email of the company's leads (any of the company's contacts, the active one and then
-  // the lowest id first for a shared address; team addresses never). Only people who got a lead now take mail.
+  // The company lead of each person (leads_contact_id_unique: at most one), and the person at each address (the active
+  // contact first, then the lowest id, for a shared address).
+  const personLeads = await tx.lead.findMany({ where: { companyId, contactId: { not: null } }, select: { id: true, contactId: true } });
+  const leadOf = new Map(personLeads.map((l) => [l.contactId!, l.id])); // contact id → its lead at this company
+  const contactOfLead = new Map(personLeads.map((l) => [l.id, l.contactId!]));
   const contacts = await tx.contact.findMany({
     where: { companyId, businessEmail: { not: null } }, select: { id: true, businessEmail: true }, orderBy: [{ isActive: 'desc' }, { id: 'asc' }],
   });
@@ -145,12 +215,18 @@ async function splitCompany(tx: Tx, companyId: number, senders: Map<string, numb
     const address = normaliseAddress(c.businessEmail!);
     if (address && !contactAt.has(address)) contactAt.set(address, c.id);
   }
-  const rows = await tx.emailMessage.findMany({
-    where: { leadId: { in: leadIds } }, select: { id: true, messageId: true, fromAddress: true, toAddresses: true, ccAddresses: true },
+
+  // 2. Mail: only the candidate rows are read (ROW_CANDIDATE), then the panel rule decides.
+  const candidates = await tx.$queryRaw<{ id: number }[]>`
+    SELECT e.id FROM email_messages e JOIN leads l ON l.id = e.lead_id
+    WHERE l.company_id = ${companyId} AND ${ROW_CANDIDATE}`;
+  const rows = candidates.length === 0 ? [] : await tx.emailMessage.findMany({
+    where: { id: { in: candidates.map((c) => c.id) } },
+    select: { id: true, leadId: true, messageId: true, fromAddress: true, toAddresses: true, ccAddresses: true },
     orderBy: { id: 'asc' },
   });
-  const rowTarget = new Map<number, number>(); // email row id → new lead id
-  const emailTarget = new Map<string, number>(); // internet message id → new lead id
+  const emailTarget = new Map<string, number>(); // internet message id → the lead of its person
+  const personTarget = new Map<number, number>(); // row id → the lead of its person
   for (const r of rows) {
     const address = personAddress(
       { from: r.fromAddress, to: r.toAddresses as string[], cc: r.ccAddresses as string[] },
@@ -158,72 +234,87 @@ async function splitCompany(tx: Tx, companyId: number, senders: Map<string, numb
     );
     const target = address ? leadOf.get(contactAt.get(address)!) : undefined;
     if (target === undefined) continue;
-    rowTarget.set(r.id, target);
+    personTarget.set(r.id, target);
     if (r.messageId !== null && !emailTarget.has(r.messageId)) emailTarget.set(r.messageId, target);
   }
-  // Every copy of a moving email moves with it.
+  const rowTarget = new Map<number, number>(); // row id → the lead it moves to (only rows that change lead)
   for (const r of rows) {
-    if (!rowTarget.has(r.id) && r.messageId !== null && emailTarget.has(r.messageId)) rowTarget.set(r.id, emailTarget.get(r.messageId)!);
+    // Every copy of one email goes to the same person's lead.
+    const target = personTarget.get(r.id) ?? (r.messageId !== null ? emailTarget.get(r.messageId) : undefined);
+    if (target === undefined || target === r.leadId) continue;
+    rowTarget.set(r.id, target);
   }
-  const contactOfLead = new Map([...leadOf].map(([contactId, leadId]) => [leadId, contactId]));
+  // Copies of a moving email that were not candidates themselves (same message id, on the company's leads).
+  const movingIds = [...new Set(rows.filter((r) => rowTarget.has(r.id) && r.messageId !== null).map((r) => r.messageId!))];
+  if (movingIds.length > 0) {
+    const copies = await tx.emailMessage.findMany({
+      where: { messageId: { in: movingIds }, leadId: { in: allLeadIds }, id: { notIn: [...rowTarget.keys()] } }, select: { id: true, leadId: true, messageId: true },
+    });
+    for (const c of copies) {
+      const target = emailTarget.get(c.messageId!)!;
+      if (target === c.leadId) continue;
+      rowTarget.set(c.id, target);
+    }
+  }
   await moveGrouped(rowTarget, (leadId, ids) =>
     tx.emailMessage.updateMany({ where: { id: { in: ids } }, data: { leadId, contactId: contactOfLead.get(leadId)! } }));
-  counts.emails += new Set(rows.filter((r) => rowTarget.has(r.id)).map((r) => r.messageId ?? `row:${r.id}`)).size;
+  if (rowTarget.size > 0) {
+    const moved = await tx.emailMessage.findMany({ where: { id: { in: [...rowTarget.keys()] } }, select: { id: true, messageId: true } });
+    counts.emails += new Set(moved.map((r) => r.messageId ?? `row:${r.id}`)).size;
+  }
 
   const movedRows = [...rowTarget.keys()];
-  const touched = new Set<number>();
   if (movedRows.length > 0) {
-    // 3. Email lines whose related row moved.
+    // 3. Email lines whose related row moved (when not on its new lead already).
     const lines = await tx.leadActivity.findMany({
-      where: { leadId: { in: leadIds }, activityType: 'email', relatedType: 'email_message', relatedId: { in: movedRows } },
-      select: { id: true, relatedId: true },
+      where: { leadId: { in: allLeadIds }, activityType: 'email', relatedType: 'email_message', relatedId: { in: movedRows } },
+      select: { id: true, leadId: true, relatedId: true },
     });
-    await moveGrouped(new Map(lines.map((l) => [l.id, rowTarget.get(l.relatedId!)!])), (leadId, ids) =>
-      tx.leadActivity.updateMany({ where: { id: { in: ids } }, data: { leadId } }));
-    counts.lines += lines.length;
+    const lineTarget = new Map(lines.filter((l) => l.leadId !== rowTarget.get(l.relatedId!)).map((l) => [l.id, rowTarget.get(l.relatedId!)!]));
+    await moveGrouped(lineTarget, (leadId, ids) => tx.leadActivity.updateMany({ where: { id: { in: ids } }, data: { leadId } }));
+    counts.lines += lineTarget.size;
 
-    // 4. Email follow-up tasks made from a moved row (the send's task create audit row names the row).
+    // Email follow-up tasks made from a moved row (the send's task create audit row names the row).
     const made = await tx.$queryRaw<{ taskId: string; emailMessageId: string }[]>`
       SELECT entity_id AS "taskId", after->>'emailMessageId' AS "emailMessageId" FROM audit_logs
       WHERE entity_type = 'task' AND action = 'create' AND after->>'emailMessageId' = ANY(${movedRows.map(String)}::text[])`;
     const fromRow = new Map(made.map((m) => [Number(m.taskId), Number(m.emailMessageId)]));
     const tasks = fromRow.size === 0 ? [] : await tx.task.findMany({
-      where: { id: { in: [...fromRow.keys()] }, leadId: { in: leadIds }, origin: 'email_follow_up' }, select: { id: true, leadId: true },
+      where: { id: { in: [...fromRow.keys()] }, leadId: { in: allLeadIds }, origin: 'email_follow_up' },
+      select: { id: true, leadId: true, dueDate: true, isDone: true }, orderBy: { id: 'asc' },
     });
-    const taskTarget = new Map(tasks.map((t) => [t.id, rowTarget.get(fromRow.get(t.id)!)!]));
-    await moveGrouped(taskTarget, (leadId, ids) => tx.task.updateMany({ where: { id: { in: ids } }, data: { leadId } }));
-    for (const t of tasks) touched.add(t.leadId!).add(taskTarget.get(t.id)!);
-    counts.tasks += tasks.length;
+    const moving = tasks.filter((t) => t.leadId !== rowTarget.get(fromRow.get(t.id)!));
+    await moveGrouped(new Map(moving.map((t) => [t.id, rowTarget.get(fromRow.get(t.id)!)!])), (leadId, ids) =>
+      tx.task.updateMany({ where: { id: { in: ids } }, data: { leadId } }));
+    counts.tasks += moving.length;
+    for (const t of moving) await moveFollowUp(tx, t, t.leadId!, rowTarget.get(fromRow.get(t.id)!)!);
   }
 
-  // 5. Quotations and Mailer recipients of the people, and the quotation lines.
-  const personIds = [...leadOf.keys()];
+  // 4. Quotations and Mailer recipients whose contact has a lead at the company, and the quotation lines.
   const quotations = await tx.quotation.findMany({
-    where: { leadId: { in: leadIds }, contactId: { in: personIds } }, select: { id: true, contactId: true },
+    where: { leadId: { in: allLeadIds }, contactId: { in: [...leadOf.keys()] } }, select: { id: true, leadId: true, contactId: true },
   });
-  const quotationTarget = new Map(quotations.map((q) => [q.id, leadOf.get(q.contactId!)!]));
+  const quotationTarget = new Map(quotations.filter((q) => q.leadId !== leadOf.get(q.contactId!)).map((q) => [q.id, leadOf.get(q.contactId!)!]));
   await moveGrouped(quotationTarget, (leadId, ids) => tx.quotation.updateMany({ where: { id: { in: ids } }, data: { leadId } }));
-  counts.quotations += quotations.length;
-  if (quotations.length > 0) {
+  counts.quotations += quotationTarget.size;
+  if (quotationTarget.size > 0) {
     const lines = await tx.leadActivity.findMany({
-      where: { leadId: { in: leadIds }, relatedType: 'quotation', relatedId: { in: [...quotationTarget.keys()] } },
-      select: { id: true, relatedId: true },
+      where: { leadId: { in: allLeadIds }, relatedType: 'quotation', relatedId: { in: [...quotationTarget.keys()] } },
+      select: { id: true, leadId: true, relatedId: true },
     });
-    await moveGrouped(new Map(lines.map((l) => [l.id, quotationTarget.get(l.relatedId!)!])), (leadId, ids) =>
-      tx.leadActivity.updateMany({ where: { id: { in: ids } }, data: { leadId } }));
-    counts.lines += lines.length;
+    const lineTarget = new Map(lines.filter((l) => l.leadId !== quotationTarget.get(l.relatedId!)).map((l) => [l.id, quotationTarget.get(l.relatedId!)!]));
+    await moveGrouped(lineTarget, (leadId, ids) => tx.leadActivity.updateMany({ where: { id: { in: ids } }, data: { leadId } }));
+    counts.lines += lineTarget.size;
   }
   const recipients = await tx.emailCampaignRecipient.findMany({
-    where: { leadId: { in: leadIds }, contactId: { in: personIds } }, select: { id: true, contactId: true },
+    where: { leadId: { in: allLeadIds }, contactId: { in: [...leadOf.keys()] } }, select: { id: true, leadId: true, contactId: true },
   });
-  await moveGrouped(new Map(recipients.map((r) => [r.id, leadOf.get(r.contactId!)!])), (leadId, ids) =>
-    tx.emailCampaignRecipient.updateMany({ where: { id: { in: ids } }, data: { leadId } }));
-  counts.recipients += recipients.length;
+  const recipientTarget = new Map(recipients.filter((r) => r.leadId !== leadOf.get(r.contactId!)).map((r) => [r.id, leadOf.get(r.contactId!)!]));
+  await moveGrouped(recipientTarget, (leadId, ids) => tx.emailCampaignRecipient.updateMany({ where: { id: { in: ids } }, data: { leadId } }));
+  counts.recipients += recipientTarget.size;
 
-  // 6. A moved email follow-up task may have stood in for its old lead's follow-up task: keep both leads in step.
-  for (const id of [...touched].sort((a, b) => a - b)) {
-    await syncFollowUpTask(tx, await tx.lead.findUniqueOrThrow({ where: { id } }));
-  }
+  const changed = (Object.keys(counts) as (keyof SplitCounts)[]).some((k) => counts[k] !== before[k]);
+  if (changed) counts.companies += 1;
 }
 
 /** The people of Won leads who are not customers yet become customers. */
@@ -239,7 +330,7 @@ async function markWonCustomers(tx: Tx, counts: SplitCounts): Promise<void> {
 async function splitAll(db: PrismaClient | Tx, inTx: (fn: (tx: Tx) => Promise<void>) => Promise<void>): Promise<SplitCounts> {
   const counts: SplitCounts = { companies: 0, leads: 0, contacted: 0, emails: 0, lines: 0, tasks: 0, quotations: 0, recipients: 0, customers: 0 };
   const senders = await teamSenders(db);
-  for (const companyId of await companiesToSplit(db)) await inTx((tx) => splitCompany(tx, companyId, senders, counts));
+  for (const companyId of await companiesToScan(db)) await inTx((tx) => splitCompany(tx, companyId, senders, counts));
   await inTx((tx) => markWonCustomers(tx, counts));
   return counts;
 }

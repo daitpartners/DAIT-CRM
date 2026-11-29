@@ -139,7 +139,7 @@ describe('lead-split', () => {
       expect(lead).toMatchObject({
         companyId: f.company.id, companyName: 'KPMG', country: 'United States', city: 'New York', website: 'https://kpmg.com',
         leadSource: 'Import', outreachLanguage: 'en', leadType: 'Prospect', priority: 'High', assignedToId: f.carlos.id,
-        createdById: f.deepak.id, createdAt: CREATED, businessEmail: email, nextFollowUp: null,
+        createdById: f.deepak.id, createdAt: CREATED, businessEmail: email,
       });
       const lines = await prisma.leadActivity.findMany({ where: { leadId: lead.id, activityType: { not: 'email' }, relatedType: null }, orderBy: { id: 'asc' } });
       expect(lines).toHaveLength(1);
@@ -151,6 +151,9 @@ describe('lead-split', () => {
     // Elaine has a team email to her address: Contacted. Nicole only has a quotation (no stored email): New.
     expect(elaine.status).toBe('Contacted');
     expect(nicole.status).toBe('New');
+    // Only Elaine's lead takes a follow-up date (her conversation's pending chase); Nicole's has none.
+    expect(elaine.nextFollowUp).toEqual(new Date('2026-12-01T00:00:00Z'));
+    expect(nicole.nextFollowUp).toBeNull();
     // The company lead stays Amanda's, untouched.
     expect(await prisma.lead.findUniqueOrThrow({ where: { id: f.main.id } })).toMatchObject({ contactId: f.amanda.id, status: 'Not Contacted', assignedToId: f.carlos.id });
     expect(await prisma.lead.count()).toBe(3);
@@ -175,10 +178,29 @@ describe('lead-split', () => {
 
     expect((await prisma.task.findUniqueOrThrow({ where: { id: f.task.id } })).leadId).toBe(elaine.id);
     expect((await prisma.task.findUniqueOrThrow({ where: { id: f.ownTask.id } })).leadId).toBe(f.main.id);
-    // The company lead's follow-up is re-synced: the moved task no longer stands in, so it gets its own follow-up task.
-    const followUps = await prisma.task.findMany({ where: { leadId: f.main.id, origin: 'follow_up', isDone: false } });
-    expect(followUps).toEqual([expect.objectContaining({ dueDate: new Date('2026-12-01T00:00:00Z'), assignedToId: f.carlos.id })]);
-    expect(await prisma.task.count({ where: { leadId: elaine.id, origin: 'follow_up' } })).toBe(0);
+    // The follow-up date follows the conversation: the task stood in for the company lead's next follow-up, so Elaine's
+    // lead takes the date, the company lead's is cleared (audited, by the system), and no follow-up task is made.
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: elaine.id } })).nextFollowUp).toEqual(new Date('2026-12-01T00:00:00Z'));
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: f.main.id } })).nextFollowUp).toBeNull();
+    expect(await prisma.task.count({ where: { origin: 'follow_up' } })).toBe(0);
+    const cleared = await prisma.auditLog.findFirst({ where: { entityType: 'lead', entityId: String(f.main.id), action: 'update' } });
+    expect(cleared).toMatchObject({ userId: null, before: { nextFollowUp: '2026-12-01T00:00:00.000Z' }, after: { nextFollowUp: null } });
+  });
+
+  test("a moved task that did not stand in leaves the company lead's follow-up date alone", async () => {
+    const f = await kpmg();
+    // The company lead's next follow-up is another day (its own follow-up task), so the moved task never stood in.
+    await prisma.lead.update({ where: { id: f.main.id }, data: { nextFollowUp: new Date('2026-12-05T00:00:00Z') } });
+    const own = await prisma.task.create({
+      data: { leadId: f.main.id, origin: 'follow_up', title: 'Follow up · KPMG', dueDate: new Date('2026-12-05T00:00:00Z'), assignedToId: f.carlos.id },
+    });
+    await run(true);
+    const elaine = await leadOf(f.elaine.id);
+
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: f.task.id } })).leadId).toBe(elaine.id);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: f.main.id } })).nextFollowUp).toEqual(new Date('2026-12-05T00:00:00Z'));
+    expect(elaine.nextFollowUp).toBeNull();
+    expect((await prisma.task.findMany({ where: { origin: 'follow_up' } })).map((t) => t.id)).toEqual([own.id]);
   });
 
   test('moves quotations and Mailer recipients of the person with their timeline lines; projects and events stay', async () => {
@@ -234,6 +256,38 @@ describe('lead-split', () => {
     expect(dry).toEqual(['lead-split: dry run companies=1 leads=2 contacted=1 emails=2 lines=3 tasks=1 quotations=1 recipients=1 customers=0']);
     expect(await snapshot()).toEqual(before);
     expect(await run(true)).toEqual(predicted);
+  });
+
+  test('a lead added by hand for a person before the split takes their mail; no second lead', async () => {
+    const f = await kpmg();
+    const byHand = await makeLead({ companyId: f.company.id, contactId: f.elaine.id, companyName: 'KPMG', status: 'New' });
+
+    expect(await run(true)).toMatchObject({ companies: 1, leads: 1, emails: 2, tasks: 1, recipients: 1 });
+    expect(await prisma.lead.count({ where: { contactId: f.elaine.id } })).toBe(1);
+    for (const r of [f.sent, f.copy, f.reply]) {
+      expect(await prisma.emailMessage.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ leadId: byHand.id, contactId: f.elaine.id });
+    }
+    expect((await prisma.leadActivity.findUniqueOrThrow({ where: { id: f.sentLine.id } })).leadId).toBe(byHand.id);
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: f.task.id } })).leadId).toBe(byHand.id);
+    expect(await run(true)).toEqual(ZERO);
+  });
+
+  test('mail stored on the company lead after a run is moved by the next run, with its line; then all zeros', async () => {
+    const f = await kpmg();
+    await run(true);
+    const elaine = await leadOf(f.elaine.id);
+    // Arrived while the company was being split: on the company lead, with its line there.
+    const late = await row(f.carlos.id, null, { subject: 'Re: Re: Proposal', leadId: f.main.id, contactId: f.amanda.id, occurredAt: at(90) });
+    const lateLine = await prisma.leadActivity.create({
+      data: { leadId: f.main.id, activityType: 'email', title: 'Email received · Re: Re: Proposal', relatedType: 'email_message', relatedId: late.id, occurredAt: at(90) },
+    });
+
+    expect(await run(false)).toEqual({ ...ZERO, companies: 1, emails: 1, lines: 1 });
+    expect(await run(true)).toEqual({ ...ZERO, companies: 1, emails: 1, lines: 1 });
+    expect(await prisma.emailMessage.findUniqueOrThrow({ where: { id: late.id } })).toMatchObject({ leadId: elaine.id, contactId: f.elaine.id });
+    expect((await prisma.leadActivity.findUniqueOrThrow({ where: { id: lateLine.id } })).leadId).toBe(elaine.id);
+    expect(await run(false)).toEqual(ZERO);
+    expect(await run(true)).toEqual(ZERO);
   });
 
   test('a second run creates 0 and moves 0', async () => {

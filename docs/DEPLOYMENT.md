@@ -671,8 +671,9 @@ their company: adding a person creates their lead, mail goes to the lead of the 
 person a customer. It runs on top of the timeline-without-bounces release (live as `caf3ba3`). Follow "Deploying a
 release to live" with these additions; each step below names where it fits.
 
-Run steps 5 to 7 at a quiet time (evening or weekend): each company's split holds the timeline locks of that
-company's leads, so mail for those leads arriving meanwhile waits a moment.
+Run steps 5 to 7 at a quiet time (evening or weekend). Mail synced for a company while it is being split can still
+land on the company lead; the next run moves it to the person's lead, so run `--apply` again until the dry run shows
+0 (step 7).
 
 1. **Back up first** (step 1 of "Deploying a release to live"), named `dait_crm-pre-lead-per-person.dump`. It is the
    only way to undo the split (see Rollback).
@@ -714,9 +715,11 @@ company's leads, so mail for those leads arriving meanwhile waits a moment.
    ```
 
    It prints the same line with `applied`. It commits one company at a time; if it stops with an error, the companies
-   already done stay done and running it again carries on with the rest.
-7. **Re-run shows 0**: the dry run again (step 5's command) must show `companies=0 leads=0 … customers=0`. People
-   added since step 6 already got their own lead when they were added, so it stays 0.
+   already done stay done and running it again carries on with the rest. Every move is "to the person's own lead", so
+   a run repeats only what is still left to do.
+7. **Run again until it shows 0**: the dry run again (step 5's command) must show `companies=0 leads=0 … customers=0`.
+   A few `emails=`/`lines=` (mail that arrived during step 6) is normal: run `--apply` once more, then the dry run must
+   show 0 everywhere.
 8. **Check KPMG**: the Leads list shows a lead for Elaine Reyes under KPMG, owned like LD-1407 and Contacted; its
    timeline starts with `Split from LD-1407` and shows Carlos's `Email sent · …` and her reply. LD-1407 stays Amanda
    Soendoro's lead with the company history (created, assignment, notes).
@@ -800,7 +803,8 @@ All of these have already been run on live, except those marked "not yet run"; t
   dist/cli/lead-split.js` (dry run: the same changes in a transaction it rolls back, so its counts are what `--apply`
   does), then with `--apply`; any other argument is rejected with exit 1. Gives each person without a lead their own
   lead with their emails, timeline lines, email follow-up tasks, quotations and Mailer rows, and makes the people of
-  Won leads customers. Safe to run again (`leads=0`). Details in "One lead per person: deploy runbook", steps 4–7.
+  Won leads customers. Run `--apply` again until the dry run shows 0 everywhere (mail that arrived during a run is
+  moved by the next one). Details in "One lead per person: deploy runbook", steps 4–7.
 
 ## Setting the server up from scratch (reference)
 
