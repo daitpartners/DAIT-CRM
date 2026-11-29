@@ -58,16 +58,18 @@ const oneOf = <T extends string>(list: readonly T[], v: string | undefined): T |
 type PendingAssign = { ids: number[]; toUserId: number | null; toName: string; needsNote: boolean };
 
 /**
- * The Created cell: date and 24-hour time in the viewer's time zone, and for a lead that came from an upload the batch
- * number on a small second line (a link to the batch in the Data manager when it is there and the viewer may open it).
+ * The Created by cell (lead per person, decision 5; it replaced the Created date and time): who created or imported the
+ * lead, "—" when none is recorded, and for a lead that came from an upload the batch number on a small second line (a
+ * link to the batch in the Data manager when it is there and the viewer may open it).
  */
-export function CreatedCell({ createdAt, batch, batchId }: { createdAt: string; batch: string | null; batchId: number | null }) {
+export function CreatedByCell({ name, batch, batchId }: { name: string | null; batch: string | null; batchId: number | null }) {
   const t = useT();
-  if (!batch) return <>{createdAt}</>;
+  const who = name ?? <span className="dim">—</span>;
+  if (!batch) return <>{who}</>;
   const label = t('Import batch {number}', { number: batch });
   return (
     <>
-      {createdAt}
+      {who}
       {batchId !== null ? (
         <Link to={`/leads/import/manager?batch=${batchId}`} className="cell-sub" title={label} aria-label={label} onClick={(e) => e.stopPropagation()}>
           {batch}
@@ -91,7 +93,7 @@ export function LeadsList() {
   const navigate = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
-  const { day, dateTime } = useFormatDate();
+  const { day } = useFormatDate();
   const [searchParams] = useSearchParams();
   const { params, set: update, reset, search } = useUrlListState({ sorts: LEAD_SORTS, defaultSort: 'createdAt', extra: FILTERS });
   // Without an explicit sort the API lists newest first.
@@ -243,18 +245,19 @@ export function LeadsList() {
           </th>,
         ]
       : []),
+    // Owner decision 5 (lead per person): this order; Lead Name is the person, Created by replaced the Created date.
     sortable('number', t('Lead ID')),
-    sortable('companyName', t('Company name')),
-    sortable('contact', t('Contact person')),
-    sortable('country', t('Country')),
+    sortable('contact', t('Lead Name')),
+    sortable('companyName', t('Company Name')),
     plain('language', t('Language')),
     sortable('leadType', t('Type')),
     sortable('leadSource', t('Source')),
     sortable('status', t('Status')),
+    sortable('country', t('Country')),
     sortable('priority', t('Priority')),
     sortable('assignedTo', t('Assigned to')),
     sortable('nextFollowUp', t('Next follow-up')),
-    sortable('createdAt', t('Created')),
+    sortable('createdBy', t('Created by')),
   ];
 
   const counts = data?.counts;
@@ -487,12 +490,11 @@ export function LeadsList() {
                           {l.number}
                         </Link>
                       </td>
-                      <td className="strong">{l.companyName}</td>
                       <td className="nm">
                         {l.contact ? <span className="n">{l.contact.name}</span> : <span className="dim">{t('No contact yet')}</span>}
                         <LinkedInIcon url={l.contact?.linkedinUrl ?? null} />
                       </td>
-                      <td>{lookupText('country', l.country)}</td>
+                      <td className="strong">{l.companyName}</td>
                       <td>{OUTREACH_LABEL[l.outreachLanguage] ?? l.outreachLanguage}</td>
                       <td>
                         <span className={l.leadType === 'Lead' ? 'badge b-purple' : 'badge b-grey'}>{leadTypeText(t, l.leadType)}</span>
@@ -501,6 +503,7 @@ export function LeadsList() {
                       <td>
                         <StatusBadge status={l.status} />
                       </td>
+                      <td>{lookupText('country', l.country)}</td>
                       <td>
                         <PriorityLabel priority={l.priority} />
                       </td>
@@ -541,7 +544,7 @@ export function LeadsList() {
                         )}
                       </td>
                       <td className="muted nowrap">
-                        <CreatedCell createdAt={dateTime(l.createdAt)} batch={l.importBatch} batchId={l.importBatchId ?? null} />
+                        <CreatedByCell name={l.createdBy?.name ?? null} batch={l.importBatch} batchId={l.importBatchId ?? null} />
                       </td>
                     </tr>
                   );

@@ -14,6 +14,8 @@ export const leadSummaryInclude = {
   company: { select: { id: true, number: true, name: true } },
   contact: { select: { id: true, firstName: true, lastName: true, businessEmail: true, linkedinUrl: true } },
   assignedTo: person,
+  // The list's Created by column (lead per person, decision 5).
+  createdBy: person,
 } satisfies Prisma.LeadInclude;
 
 export const leadDetailInclude = {
@@ -61,7 +63,7 @@ function leadOverdue(l: { nextFollowUp: Date | null; status: string }, today: st
 
 /**
  * A row in the lead list. `batchIds` maps an import batch number to its Data manager batch id (only for viewers who may
- * open the Data manager): the Created cell links the batch number to that batch.
+ * open the Data manager): the Created by cell links the batch number to that batch.
  */
 export function leadSummary(l: LeadSummaryRow, today: string, batchIds?: ReadonlyMap<string, number>) {
   return {
@@ -84,6 +86,8 @@ export function leadSummary(l: LeadSummaryRow, today: string, batchIds?: Readonl
     nextFollowUp: ymd(l.nextFollowUp),
     isOverdue: leadOverdue(l, today),
     archivedAt: l.archivedAt,
+    // Who created or imported the lead; null when none is recorded or the user was deleted.
+    createdBy: ref(l.createdBy),
     createdAt: l.createdAt,
     // The upload it came from (Import leads wizard: IMPORT-…; older CSV import: CSV-…); null for a lead made by hand.
     importBatch: l.importBatch,

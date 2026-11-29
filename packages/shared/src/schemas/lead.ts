@@ -111,9 +111,10 @@ export const MeetingNote = z.object({
 export type MeetingNote = z.infer<typeof MeetingNote>;
 
 export const LEAD_TABS = ['all', 'leads', 'prospects', 'mine', 'overdue', 'unassigned'] as const;
+/** `contact` = Lead Name (the person); `createdBy` = the creator's name, a lead with no creator last. */
 export const LEAD_SORTS = [
   'number', 'companyName', 'contact', 'country', 'leadType', 'leadSource', 'status', 'priority', 'assignedTo',
-  'nextFollowUp', 'createdAt',
+  'nextFollowUp', 'createdAt', 'createdBy',
 ] as const;
 
 /** `GET /leads` query. Query values arrive as strings. */

@@ -26,6 +26,7 @@ import {
 import { dateOnly, todayIn } from '../leads/dates.js';
 import { attachmentHeader } from '../imports/exports.js';
 import { leadsWorkbook } from '../imports/leadsExport.js';
+import { orderedLeads } from '../leads/order.js';
 import { LeadDeleteError, deleteLeads, deletePreview } from '../leads/delete.js';
 import { suppressed, unsuppress } from '../mailer/suppression.js';
 
@@ -126,21 +127,6 @@ const leadId = (raw: string) => Number(raw);
 
 /* ------------------------------------------------------------------ list */
 
-function orderBy(sort: LeadListQuery['sort'], dir: 'asc' | 'desc'): Prisma.LeadOrderByWithRelationInput[] {
-  const key = sort ?? 'createdAt';
-  const tie: Prisma.LeadOrderByWithRelationInput = { id: dir };
-  switch (key) {
-    case 'contact':
-      return [{ contact: { lastName: dir } }, { contact: { firstName: dir } }, tie];
-    case 'assignedTo':
-      return [{ assignedTo: { name: dir } }, tie];
-    case 'nextFollowUp':
-      return [{ nextFollowUp: { sort: dir, nulls: 'last' } }, tie];
-    default:
-      return [{ [key]: dir }, tie];
-  }
-}
-
 /** Standing-in email follow-up tasks (standInFollowUps) due on or before today. */
 type StandIns = Awaited<ReturnType<typeof standInFollowUps>>;
 
@@ -228,11 +214,13 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
     const countTab = (tab: LeadListQuery['tab']) => prisma.lead.count({ where: { AND: [live, tabWhere(tab, user, today, standIns)] } });
     const weekAgo = new Date(Date.now() - 7 * DAY_MS);
     const dir = query.sort ? query.dir : 'desc';
+    const { skip, take } = pageArgs(query);
 
     const [total, rows, all, leads, prospects, mine, overdue, unassigned, newThisWeek, newFromWebsite, dueToday, overdueTasks, unassignedProspects] =
       await Promise.all([
         prisma.lead.count({ where }),
-        prisma.lead.findMany({ where, include: leadSummaryInclude, orderBy: orderBy(query.sort, dir), ...pageArgs(query) }),
+        orderedLeads(where, query.sort, dir, skip, take,
+          (page) => prisma.lead.findMany({ ...page, include: leadSummaryInclude }), (w) => prisma.lead.count({ where: w })),
         countTab('all'), countTab('leads'), countTab('prospects'), countTab('mine'), countTab('overdue'), countTab('unassigned'),
         prisma.lead.count({ where: { AND: [live, { createdAt: { gte: weekAgo } }] } }),
         prisma.lead.count({ where: { AND: [live, { createdAt: { gte: weekAgo }, leadSource: WEBSITE_SOURCE }] } }),
@@ -240,7 +228,7 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
         prisma.task.count({ where: followUpTasks(user, { lt: dateOnly(today) }, standIns) }),
         prisma.lead.count({ where: { AND: [live, tabWhere('unassigned', user, today, standIns), { leadType: 'Prospect' }] } }),
       ]);
-    // The batch number in the Created cell links to the batch in the Data manager (Administrators and Managers).
+    // The batch number in the Created by cell links to the batch in the Data manager (Administrators and Managers).
     const numbers = [...new Set(rows.map((r) => r.importBatch?.toUpperCase()).filter((n): n is string => !!n))];
     const batches = numbers.length > 0 && can(user.role, 'import_leads')
       ? await prisma.importBatch.findMany({ where: { number: { in: numbers, mode: 'insensitive' } }, select: { id: true, number: true } })
@@ -271,7 +259,7 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
       AND: [leadWhere(user, { includeArchived: query.archived === '1' }), tabWhere(query.tab, user, today, standIns), ...filterWhere(query)],
     };
     const lang = (['en', 'es', 'fr'] as const).find((l) => l === user.language) ?? 'en';
-    const result = await leadsWorkbook(where, orderBy(query.sort, query.sort ? query.dir : 'desc'), lang);
+    const result = await leadsWorkbook(where, query.sort, query.sort ? query.dir : 'desc', lang);
     if ('tooMany' in result) return reply.code(400).send({ error: 'too_many_rows', total: result.tooMany });
     return reply
       .header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

@@ -56,7 +56,7 @@ const leadRow = (over: Partial<LeadSummary> = {}): LeadSummary => ({
   id: 5, number: 'LD-1005', leadType: 'Lead', companyName: 'Meridian Textiles', companyId: 4, company: { id: 4, number: 'CO-0245', name: 'Meridian Textiles' },
   contact: { id: 9, name: 'Tom Hale', email: 'tom@meridian.com', linkedinUrl: null }, country: 'India', outreachLanguage: 'en', city: null,
   leadSource: 'Referral', status: 'Contacted', priority: 'Medium', assignedTo: null, nextFollowUp: null, isOverdue: false, archivedAt: null,
-  createdAt: '', importBatch: null, updatedAt: '', ...over,
+  createdAt: '', importBatch: null, createdBy: null, updatedAt: '', ...over,
 });
 const PROJECT: ProjectRow = {
   id: 3, number: 'PRJ-3', name: 'Website rebuild', status: 'Active', startDate: '2026-11-01', value: 1000, currency: 'USD',

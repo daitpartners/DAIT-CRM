@@ -4,7 +4,7 @@
  * dropdowns: a column the CRM is unsure of gets its guess at once and one question.
  */
 import {
-  EXPORT_CONTEXT_COLUMNS, IMPORT_FIELDS, IMPORT_ID_FIELDS, importColumnLabel,
+  EXPORT_CONTEXT_COLUMNS, IMPORT_FIELDS, IMPORT_ID_FIELDS, LEADS_TABLE_COLUMNS, importColumnLabel, leadsTableLabel,
   type ColumnQuestion, type ImportColumnKey, type ImportField, type ImportIdField,
 } from '@dait-crm/shared';
 import { matchCountry } from './countries.js';
@@ -71,6 +71,9 @@ const HEADER_WORDS: ReadonlyMap<string, HeaderMatch> = (() => {
     for (const id of IMPORT_ID_FIELDS) add(importColumnLabel(id, lang), id);
     const ignored: ImportColumnKey[] = ['whatToFix', 'from', ...EXPORT_CONTEXT_COLUMNS, 'leadPage'];
     for (const key of ignored) add(importColumnLabel(key, lang), 'ignore');
+    // "Download all leads" names its first columns as the Leads table does (Lead Name, Company Name, Type, …).
+    const fields: readonly string[] = [...IMPORT_FIELDS, ...IMPORT_ID_FIELDS];
+    for (const key of LEADS_TABLE_COLUMNS) add(leadsTableLabel(key, lang), fields.includes(key) ? (key as ColumnTarget) : 'ignore');
   }
   for (const [target, words] of Object.entries(STRONG) as [ColumnTarget, string[]][]) for (const w of words) add(w, target);
   for (const [word, target] of Object.entries(WEAK)) if (!map.has(word)) map.set(word, { target, strength: 'weak' });

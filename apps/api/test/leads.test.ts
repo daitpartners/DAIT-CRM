@@ -765,4 +765,34 @@ describe('Leads list: the upload a lead came from (26 Nov 2026)', () => {
     expect(await ids('desc')).toEqual([b.id, a.id]);
     expect(await ids('asc')).toEqual([a.id, b.id]);
   });
+
+  it('sorting by Created by orders by the creator\'s name', async () => {
+    const admin = await as('ADMINISTRATOR');
+    const zoe = await makeUser({ name: 'Zoe Ward' });
+    const anna = await makeUser({ name: 'Anna Bell' });
+    const gone = await makeUser({ name: 'Aaron Gone' });
+    const byZoe = await makeLead({ createdById: zoe.id });
+    const byAnna1 = await makeLead({ createdById: anna.id });
+    const noOne = await makeLead({ createdById: null });
+    const byAnna2 = await makeLead({ createdById: anna.id });
+    const byGone = await makeLead({ createdById: gone.id });
+    // A deleted creator leaves the lead with no creator (onDelete: SetNull).
+    await prisma.user.delete({ where: { id: gone.id } });
+
+    const list = async (q: string) => (await req('GET', `/api/leads?sort=createdBy&${q}`, admin.cookie)).json();
+    const ids = async (q: string) => (await list(q)).items.map((i: { id: number }) => i.id);
+    // Same creator: by id; no creator (none, or deleted): last in both directions.
+    expect(await ids('dir=asc')).toEqual([byAnna1.id, byAnna2.id, byZoe.id, noOne.id, byGone.id]);
+    expect(await ids('dir=desc')).toEqual([byZoe.id, byAnna2.id, byAnna1.id, byGone.id, noOne.id]);
+    // Pages across the named / no-creator boundary keep the same order.
+    expect(await ids('dir=asc&pageSize=2&page=2')).toEqual([byZoe.id, noOne.id]);
+    expect(await ids('dir=asc&pageSize=2&page=3')).toEqual([byGone.id]);
+    expect(await ids('dir=desc&pageSize=4&page=1')).toEqual([byZoe.id, byAnna2.id, byAnna1.id, byGone.id]);
+
+    // Each row carries its creator as a ref (null when there is none).
+    const rows = new Map((await list('dir=asc')).items.map((i: { id: number; createdBy: unknown }) => [i.id, i.createdBy]));
+    expect(rows.get(byZoe.id)).toEqual({ id: zoe.id, name: 'Zoe Ward' });
+    expect(rows.get(noOne.id)).toBeNull();
+    expect(rows.get(byGone.id)).toBeNull();
+  });
 });

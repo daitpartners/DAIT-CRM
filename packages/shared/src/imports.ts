@@ -240,9 +240,45 @@ export function problemText(p: RowProblem, lang: Lang): string {
  * read-only context columns (ignored on upload) and the rows-to-fix lead page link.
  */
 export type ImportColumnKey = ImportField | ImportIdField | 'from' | 'whatToFix' | 'status' | 'lead' | 'company'
-  | 'assignedTo' | 'language' | 'leadType' | 'source' | 'leadPage';
+  | 'assignedTo' | 'language' | 'leadType' | 'source' | 'leadPage' | 'priority' | 'nextFollowUp' | 'createdBy';
 /** "Download all leads" read-only columns: shown for context, ignored when the file comes back. */
-export const EXPORT_CONTEXT_COLUMNS = ['status', 'assignedTo', 'language', 'leadType', 'source'] as const satisfies readonly ImportColumnKey[];
+export const EXPORT_CONTEXT_COLUMNS = [
+  'status', 'assignedTo', 'language', 'leadType', 'source', 'priority', 'nextFollowUp', 'createdBy',
+] as const satisfies readonly ImportColumnKey[];
+
+/**
+ * The Leads table's columns in the owner's order (lead per person, decision 5), as "Download all leads" keys: the file
+ * starts with these, under the table's own header names (`leadsTableLabel`), then carries the rest.
+ */
+export const LEADS_TABLE_COLUMNS = [
+  'leadId', 'contactName', 'companyName', 'language', 'leadType', 'source', 'status', 'country', 'priority', 'assignedTo',
+  'nextFollowUp', 'createdBy',
+] as const satisfies readonly ImportColumnKey[];
+export type LeadsTableColumn = (typeof LEADS_TABLE_COLUMNS)[number];
+
+/** The Leads table's header names (apps/web locales), so the download's names match the screen in each language. */
+const LEADS_TABLE_LABELS: Record<Lang, Record<LeadsTableColumn, string>> = {
+  en: {
+    leadId: 'Lead ID', contactName: 'Lead Name', companyName: 'Company Name', language: 'Language', leadType: 'Type',
+    source: 'Source', status: 'Status', country: 'Country', priority: 'Priority', assignedTo: 'Assigned to',
+    nextFollowUp: 'Next follow-up', createdBy: 'Created by',
+  },
+  es: {
+    leadId: 'ID del lead', contactName: 'Nombre del lead', companyName: 'Nombre de la empresa', language: 'Idioma',
+    leadType: 'Tipo', source: 'Fuente', status: 'Estado', country: 'País', priority: 'Prioridad', assignedTo: 'Asignado a',
+    nextFollowUp: 'Próximo seguimiento', createdBy: 'Creado por',
+  },
+  fr: {
+    leadId: 'ID du lead', contactName: 'Nom du lead', companyName: 'Nom de l’entreprise', language: 'Langue',
+    leadType: 'Type', source: 'Source', status: 'Statut', country: 'Pays', priority: 'Priorité', assignedTo: 'Attribué à',
+    nextFollowUp: 'Prochaine relance', createdBy: 'Créé par',
+  },
+};
+
+/** A Leads table header name, in `lang` (the import header matcher knows all three). */
+export function leadsTableLabel(key: LeadsTableColumn, lang: Lang): string {
+  return (LEADS_TABLE_LABELS[lang] ?? LEADS_TABLE_LABELS.en)[key];
+}
 
 const COLUMN_LABELS: Record<Lang, Record<ImportColumnKey, string>> = {
   en: {
@@ -250,21 +286,21 @@ const COLUMN_LABELS: Record<Lang, Record<ImportColumnKey, string>> = {
     designation: 'Designation', email: 'Email', phone: 'Phone', industry: 'Industry', notes: 'Notes',
     from: 'From', whatToFix: 'What to fix', status: 'Status', lead: 'Lead', company: 'Company number',
     leadId: 'Lead ID', companyId: 'Company ID', assignedTo: 'Assigned to', language: 'Language', leadType: 'Lead type',
-    source: 'Source', leadPage: 'Lead page',
+    source: 'Source', leadPage: 'Lead page', priority: 'Priority', nextFollowUp: 'Next follow-up', createdBy: 'Created by',
   },
   es: {
     companyName: 'Empresa', website: 'Sitio web', country: 'País', city: 'Ciudad', contactName: 'Contacto',
     designation: 'Cargo', email: 'Correo electrónico', phone: 'Teléfono', industry: 'Sector', notes: 'Notas',
     from: 'Origen', whatToFix: 'Qué corregir', status: 'Estado', lead: 'Lead', company: 'Número de empresa',
     leadId: 'ID del lead', companyId: 'ID de empresa', assignedTo: 'Asignado a', language: 'Idioma', leadType: 'Tipo de lead',
-    source: 'Fuente', leadPage: 'Página del lead',
+    source: 'Fuente', leadPage: 'Página del lead', priority: 'Prioridad', nextFollowUp: 'Próximo seguimiento', createdBy: 'Creado por',
   },
   fr: {
     companyName: 'Entreprise', website: 'Site web', country: 'Pays', city: 'Ville', contactName: 'Contact',
     designation: 'Fonction', email: 'E-mail', phone: 'Téléphone', industry: 'Secteur', notes: 'Notes',
     from: 'Origine', whatToFix: 'À corriger', status: 'Statut', lead: 'Lead', company: 'Numéro d’entreprise',
     leadId: 'ID du lead', companyId: 'ID de l’entreprise', assignedTo: 'Assigné à', language: 'Langue', leadType: 'Type de lead',
-    source: 'Source', leadPage: 'Page du lead',
+    source: 'Source', leadPage: 'Page du lead', priority: 'Priorité', nextFollowUp: 'Prochaine relance', createdBy: 'Créé par',
   },
 };
 

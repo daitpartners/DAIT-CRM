@@ -47,7 +47,7 @@ test('Download all leads, complete the blanks in Excel, upload them again throug
   await wb.xlsx.load((await readFile((await download.path())!)) as unknown as ExcelJS.Buffer);
   const ws = wb.worksheets[0]!;
   const header = (ws.getRow(1).values as unknown[]).slice(1).map(String);
-  expect(header.slice(0, 3)).toEqual(['Lead ID', 'Company ID', 'Company']);
+  expect(header.slice(0, 3)).toEqual(['Lead ID', 'Lead Name', 'Company Name']);
   expect(ws.rowCount).toBe(2);
   const col = (name: string) => header.indexOf(name) + 1;
   const row = ws.getRow(2);

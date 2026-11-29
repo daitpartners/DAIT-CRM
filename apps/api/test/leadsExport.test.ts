@@ -7,7 +7,7 @@ import { importColumnLabel, roleLabel, type Lang, type RowChanges } from '@dait-
 import { prisma } from '../src/db';
 import { buildApp } from '../src/app';
 import type { AuthUser } from '../src/plugins/auth';
-import { EXPORT_COLUMNS } from '../src/imports/leadsExport';
+import { EXPORT_COLUMNS, exportColumnLabel } from '../src/imports/leadsExport';
 import { classifyColumns, matchHeader } from '../src/imports/columns';
 import { readSpreadsheet } from '../src/imports/read/index';
 import { knownCountries, stageTable } from '../src/imports/stage';
@@ -58,8 +58,9 @@ async function exportNow(query = '', c = cookie) {
 }
 
 describe('Download all leads · content', () => {
-  it('Lead ID, Company ID, the import columns and context columns; CRM values as shown; formula guard; archived left out', async () => {
+  it('the export uses the same column names and order as the Leads table (Created by as a name), then the rest; CRM values as shown; formula guard; archived left out', async () => {
     const owner = await makeUser({ name: 'Carlos Ruiz' });
+    const creator = await makeUser({ name: 'Lakshita Rao' });
     const company = await makeCompany({ name: 'Hotel Sol', website: 'https://hotelsol.es', city: 'Madrid', country: 'Spain' });
     await prisma.company.update({ where: { id: company.id }, data: { industry: 'Hospitality' } });
     const contact = await makeContact({ companyId: company.id, firstName: 'Ana', lastName: 'García', businessEmail: 'ana@hotelsol.es' });
@@ -67,6 +68,7 @@ describe('Download all leads · content', () => {
     const lead = await makeLead({
       companyId: company.id, contactId: contact.id, companyName: 'Hotel Sol', country: 'Spain', phone: '+34 600 111 222',
       assignedToId: owner.id, notes: '=HYPERLINK("http://evil")', outreachLanguage: 'es', importBatch: 'IMPORT-2026-11-20',
+      createdById: creator.id, priority: 'High', nextFollowUp: new Date('2026-12-03T00:00:00Z'),
     });
     const archived = await makeLead({ companyName: 'Gone Co', archivedAt: new Date() });
 
@@ -77,9 +79,13 @@ describe('Download all leads · content', () => {
     const ws = await sheetOf(res.rawPayload);
     const header = ws.getRow(1);
     expect(EXPORT_COLUMNS.map((_, i) => header.getCell(i + 1).value)).toEqual([
-      'Lead ID', 'Company ID', 'Company', 'Website', 'Country', 'City', 'Contact', 'Designation', 'Email', 'Phone', 'Industry', 'Notes',
-      'Status', 'Assigned to', 'Language', 'Lead type', 'Source',
+      // The Leads table's columns, in the owner's order…
+      'Lead ID', 'Lead Name', 'Company Name', 'Language', 'Type', 'Source', 'Status', 'Country', 'Priority', 'Assigned to',
+      'Next follow-up', 'Created by',
+      // …then the columns only the file carries, in their earlier order.
+      'Company ID', 'Website', 'City', 'Designation', 'Email', 'Phone', 'Industry', 'Notes',
     ]);
+    expect(header.cellCount).toBe(20);
     expect(header.getCell(1).font?.bold).toBe(true);
     expect(ws.views[0]).toMatchObject({ state: 'frozen', ySplit: 1 });
     const rows = rowsByLead(ws);
@@ -99,6 +105,11 @@ describe('Download all leads · content', () => {
     expect(cell('assignedTo')).toBe('Carlos Ruiz');
     expect(cell('language')).toBe('Spanish');
     expect(cell('source')).toBe('Import · IMPORT-2026-11-20');
+    expect(cell('companyName')).toBe('Hotel Sol');
+    expect(cell('country')).toBe('Spain');
+    expect(cell('priority')).toBe('High');
+    expect(cell('nextFollowUp')).toBe('2026-12-03');
+    expect(cell('createdBy')).toBe('Lakshita Rao');
 
     // Archived shown in the list → exported too.
     const all = rowsByLead(await sheetOf((await exportNow('?archived=1')).rawPayload));
@@ -114,6 +125,30 @@ describe('Download all leads · content', () => {
     const es = await sheetOf((await exportNow()).rawPayload);
     expect(es.getRow(1).getCell(1).value).toBe('ID del lead');
     expect(es.getRow(1).getCell(colOf('companyId')).value).toBe('ID de empresa');
+    expect((es.getRow(1).values as unknown[]).slice(2, 13)).toEqual([
+      'Nombre del lead', 'Nombre de la empresa', 'Idioma', 'Tipo', 'Fuente', 'Estado', 'País', 'Prioridad', 'Asignado a',
+      'Próximo seguimiento', 'Creado por',
+    ]);
+    await prisma.user.update({ where: { id: admin.id }, data: { language: 'fr' } });
+    const fr = await sheetOf((await exportNow()).rawPayload);
+    expect((fr.getRow(1).values as unknown[]).slice(1, 13)).toEqual([
+      'ID du lead', 'Nom du lead', 'Nom de l’entreprise', 'Langue', 'Type', 'Source', 'Statut', 'Pays', 'Priorité', 'Attribué à',
+      'Prochaine relance', 'Créé par',
+    ]);
+  });
+
+  it('sorted by Created by: by the creator\'s name, a lead with no creator last; Created by blank when there is none', async () => {
+    const zoe = await makeUser({ name: 'Zoe Ward' });
+    const anna = await makeUser({ name: 'Anna Bell' });
+    const none = await makeLead({ createdById: null });
+    const z = await makeLead({ createdById: zoe.id });
+    const a = await makeLead({ createdById: anna.id });
+    const order = async (dir: string) => [...rowsByLead(await sheetOf((await exportNow(`?sort=createdBy&dir=${dir}`)).rawPayload)).keys()];
+    expect(await order('asc')).toEqual([a.number, z.number, none.number]);
+    expect(await order('desc')).toEqual([z.number, a.number, none.number]);
+    const rows = rowsByLead(await sheetOf((await exportNow('?sort=createdBy&dir=asc')).rawPayload));
+    expect(rows.get(a.number)!.getCell(colOf('createdBy')).value).toBe('Anna Bell');
+    expect(rows.get(none.number)!.getCell(colOf('createdBy')).value ?? '').toBe('');
   });
 
   it('Administrators and Managers only (import_leads); a Sales Representative gets 403', async () => {
@@ -144,11 +179,14 @@ describe('Import leads · the matcher knows Lead ID and Company ID', () => {
     for (const k of ['status', 'assignedTo', 'language', 'leadType', 'source', 'leadPage'] as const) {
       expect(matchHeader(importColumnLabel(k, lang))?.target, k).toBe('ignore');
     }
-    const header = EXPORT_COLUMNS.map((k) => importColumnLabel(k, lang));
+    // The download's own header row (the Leads table's names first) is read back without a question.
+    const header = EXPORT_COLUMNS.map((k) => exportColumnLabel(k, lang));
     const { map, questions } = classifyColumns(header, header.map(() => ['LD-1001']), []);
     expect(questions).toEqual([]);
-    expect(map.slice(0, 2)).toEqual(['leadId', 'companyId']);
-    expect(map.slice(-5)).toEqual(['ignore', 'ignore', 'ignore', 'ignore', 'ignore']);
+    expect(map).toEqual([
+      'leadId', 'contactName', 'companyName', 'ignore', 'ignore', 'ignore', 'ignore', 'country', 'ignore', 'ignore', 'ignore', 'ignore',
+      'companyId', 'website', 'city', 'designation', 'email', 'phone', 'industry', 'notes',
+    ]);
   });
 
   it('id cells in any form; normalised comparisons', () => {
