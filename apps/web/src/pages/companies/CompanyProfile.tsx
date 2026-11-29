@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { safeUrl } from '@dait-crm/shared';
 import { ApiError } from '../../api/client';
 import { useCompany, useCompanyPipeline } from '../../api/companies';
+import { useContacts } from '../../api/contacts';
 import { useCompanyActivities } from '../../api/leads';
 import { useLocations } from '../../api/locations';
 import { useCompanyProjects } from '../../api/projects';
@@ -26,6 +27,7 @@ import { LocationsTab } from './tabs/LocationsTab';
 import { OverviewTab } from './tabs/OverviewTab';
 import { ProjectsTab } from './tabs/ProjectsTab';
 import { ProjectModal } from '../projects/ProjectModal';
+import { useContactsView } from '../contacts/ContactsView';
 
 const TAB_IDS = ['overview', 'contacts', 'locations', 'leads', 'projects', 'activities', 'ai', 'sources'] as const;
 type TabId = (typeof TAB_IDS)[number];
@@ -51,6 +53,10 @@ export function CompanyProfile() {
   const { data: activities } = useCompanyActivities(id, 1);
   const { data: projects } = useCompanyProjects(id);
   const { data: sources } = useSources(id);
+  // Decision 7: the Contacts tab opens on Customers; its count follows the view (customers, or everyone as
+  // contactCount, deactivated people included in both).
+  const [allPeople, setAllPeople] = useContactsView();
+  const { data: customers } = useContacts({ companyId: id, customers: '1', inactive: '1', page: 1, pageSize: 1 }, Number.isInteger(id) && !allPeople);
   const lookupText = useLookupText(lang);
   // undefined = closed; null = whole form (header Edit); a section = that group's Edit button.
   const [editing, setEditing] = useState<CompanySection | null | undefined>(undefined);
@@ -92,7 +98,7 @@ export function CompanyProfile() {
   const count = (n: number | undefined) => (n !== undefined ? { count: n } : {});
   const tabs: TabDef[] = [
     { id: 'overview', label: t('Overview') },
-    { id: 'contacts', label: t('Contacts'), count: company.contactCount },
+    { id: 'contacts', label: t('Contacts'), ...count(allPeople ? company.contactCount : customers?.total) },
     { id: 'locations', label: t('Locations'), ...count(locations?.length) },
     { id: 'leads', label: t('Leads & Prospects'), ...count(leadTotal) },
     { id: 'projects', label: t('Projects'), ...count(projects?.items.length) },
@@ -107,7 +113,7 @@ export function CompanyProfile() {
       panel = <OverviewTab company={company} locationCount={locations?.length} research={research} />;
       break;
     case 'contacts':
-      panel = <ContactsTab company={company} canManage={canManage} />;
+      panel = <ContactsTab company={company} canManage={canManage} allPeople={allPeople} onAllPeopleChange={setAllPeople} />;
       break;
     case 'locations':
       panel = <LocationsTab company={company} canManage={canManage} />;

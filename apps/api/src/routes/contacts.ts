@@ -97,6 +97,8 @@ export const contactRoutes: FastifyPluginAsync = async (app) => {
     // One lead per person: pickers for a lead's person offer only people without a lead (or that lead's own person).
     if (query.freeForLead !== undefined) and.push({ OR: [{ leads: { none: {} } }, { leads: { some: { id: query.freeForLead } } }] });
     if (query.noLead) and.push({ leads: { none: {} } });
+    // The Contacts screen's Customers view (decision 7): people whose lead was Won once.
+    if (query.customers) and.push({ customerSince: { not: null } });
     if (query.q) {
       const contains = { contains: query.q, mode: 'insensitive' as const };
       and.push({

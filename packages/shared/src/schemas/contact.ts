@@ -92,5 +92,7 @@ export const ContactListQuery = PagingQuery.extend({
   freeForLead: z.coerce.number().int().positive().optional(),
   /** '1' = only people without a lead of their own (a new lead's contact person; one lead per person). */
   noLead: z.enum(['0', '1']).transform((v) => v === '1').optional(),
+  /** '1' = only customers (`customer_since` set; the Contacts screen's Customers view). Off by default: pickers list everyone. */
+  customers: z.enum(['0', '1']).transform((v) => v === '1').optional(),
 });
 export type ContactListQuery = z.infer<typeof ContactListQuery>;

@@ -14,17 +14,25 @@ import { errorText } from '../../../i18n/labels';
 import { useLang, useT } from '../../../i18n/useT';
 import { ContactModal } from '../ContactModal';
 import { MoveContactModal } from '../MoveContactModal';
+import { ContactsViewSwitch, CustomerBadge } from '../../contacts/ContactsView';
 
 const PAGE_SIZE = 25;
 
-type Props = { company: CompanyDetail; canManage: boolean };
+type Props = {
+  company: CompanyDetail;
+  canManage: boolean;
+  /** The Customers / All people view, owned by the company page (it also drives the tab's count). */
+  allPeople: boolean;
+  onAllPeopleChange: (allPeople: boolean) => void;
+};
 
 /**
  * The company's contacts: add, edit, promote one to primary (a company with active contacts always has
  * exactly one), deactivate / reactivate, and move to another company. Inactive contacts are listed
- * only with "Show inactive" on.
+ * only with "Show inactive" on. Opens on Customers and switches to All people (decision 7, lead per person); every
+ * action works in both views.
  */
-export function ContactsTab({ company, canManage }: Props) {
+export function ContactsTab({ company, canManage, allPeople, onAllPeopleChange }: Props) {
   const t = useT();
   const lang = useLang();
   const lookup = useLookupText(lang);
@@ -35,6 +43,7 @@ export function ContactsTab({ company, canManage }: Props) {
   const [showInactive, setShowInactive] = useState(false);
   const { data, isPending, error } = useContacts({
     companyId: company.id, page, pageSize: PAGE_SIZE, sort: 'lastName', dir: 'asc', inactive: showInactive ? '1' : undefined,
+    customers: allPeople ? undefined : '1',
   });
   const save = useSaveContact();
   // undefined = closed; null = adding; a contact = editing it.
@@ -105,6 +114,13 @@ export function ContactsTab({ company, canManage }: Props) {
         <h2 id="contacts-title">{t('Contacts at {company}', { company: company.name })}</h2>
         <span className="head-note">{t('Separate contact records linked to this company')}</span>
         <div className="grow" />
+        <ContactsViewSwitch
+          allPeople={allPeople}
+          onChange={(next) => {
+            onAllPeopleChange(next);
+            setPage(1);
+          }}
+        />
         <label className="check">
           <input
             type="checkbox"
@@ -134,7 +150,11 @@ export function ContactsTab({ company, canManage }: Props) {
           {errorText(t, error instanceof ApiError ? error.code : 'unknown')}
         </div>
       ) : (
-        <Table head={head} isEmpty={isPending || !rows?.length} empty={isPending ? t('Loading…') : t('No contacts yet')}>
+        <Table
+          head={head}
+          isEmpty={isPending || !rows?.length}
+          empty={isPending ? t('Loading…') : allPeople ? t('No contacts yet') : t('No customers yet. Switch to All people to see everyone.')}
+        >
           {rows?.map((c) => {
             const linkedin = safeUrl(c.linkedinUrl);
             const mail = c.businessEmail ? safeUrl(`mailto:${c.businessEmail}`) : null;
@@ -142,6 +162,7 @@ export function ContactsTab({ company, canManage }: Props) {
               <tr key={c.id}>
                 <td>
                   <strong>{contactName(c)}</strong>
+                  {c.customerSince ? <CustomerBadge /> : null}
                   {!c.isActive ? (
                     <>
                       {' '}

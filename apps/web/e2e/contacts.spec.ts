@@ -5,6 +5,7 @@ test('the contacts page searches across companies', async ({ page }) => {
   await signInAs(page, MAYA);
   await page.goto('/contacts');
   await expect(page.getByRole('heading', { name: 'Contacts', level: 1 })).toBeVisible();
+  await page.getByRole('group', { name: 'Contacts view' }).getByRole('button', { name: 'All people' }).click();
 
   await page.getByRole('searchbox', { name: 'Search contacts' }).fill('okafor');
   await expect(page).toHaveURL(/q=okafor/);
@@ -22,6 +23,7 @@ test('a contact can be created from the contacts page', async ({ page }) => {
   const stamp = Date.now();
   await signInAs(page, MAYA);
   await page.goto('/contacts');
+  await page.getByRole('group', { name: 'Contacts view' }).getByRole('button', { name: 'All people' }).click();
 
   await page.getByRole('button', { name: 'Add contact' }).click();
   const modal = page.getByRole('dialog', { name: 'Add contact' });
@@ -45,6 +47,28 @@ test('a contact can be created from the contacts page', async ({ page }) => {
   await expect(row).toContainText('Page Test');
   await expect(row).toBeVisible();
   await expect(row.getByRole('link', { name: 'Orbit Fintech' })).toBeVisible();
+});
+
+test('the contacts page opens on Customers, switches to All people and remembers it', async ({ page }) => {
+  await signInAs(page, MAYA);
+  await page.goto('/contacts');
+  const view = page.getByRole('group', { name: 'Contacts view' });
+  await expect(view.getByRole('button', { name: 'Customers' })).toHaveAttribute('aria-pressed', 'true');
+  // Only customers: every row carries the Customer badge, or the empty state points to All people.
+  const rows = page.locator('tbody tr');
+  await expect(rows.first()).toBeVisible();
+  await expect(page.locator('tbody').getByText('Loading…')).toHaveCount(0);
+  const empty = page.getByText('No customers yet. Switch to All people to see everyone.');
+  if (!(await empty.isVisible())) {
+    for (const row of await rows.all()) await expect(row.getByText('Customer', { exact: true })).toBeVisible();
+  }
+
+  await view.getByRole('button', { name: 'All people' }).click();
+  await expect(view.getByRole('button', { name: 'All people' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('row').filter({ hasText: 'Sarah Okafor' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('group', { name: 'Contacts view' }).getByRole('button', { name: 'All people' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('row').filter({ hasText: 'Sarah Okafor' })).toBeVisible();
 });
 
 test('the sidebar links to the contacts page', async ({ page }) => {

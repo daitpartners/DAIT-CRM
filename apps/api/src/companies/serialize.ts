@@ -111,6 +111,8 @@ export function contactSummary(c: ContactRow) {
     isActive: c.isActive,
     headline: c.headline,
     location: c.location,
+    /** Set when their lead moved to Won (never cleared); null for everyone else. */
+    customerSince: c.customerSince,
     updatedAt: c.updatedAt,
   };
 }

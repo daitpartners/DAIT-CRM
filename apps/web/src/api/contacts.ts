@@ -28,6 +28,8 @@ export type ContactSummary = {
   /** Profile header fields (null when not entered). */
   headline: string | null;
   location: string | null;
+  /** Set when their lead moved to Won (never cleared); null for everyone else. */
+  customerSince: string | null;
   updatedAt: string;
 };
 
@@ -58,6 +60,8 @@ export type ContactListQuery = {
   freeForLead?: number;
   /** '1' = only people without a lead of their own (a new lead's contact person; one lead per person). */
   noLead?: '1';
+  /** '1' = customers only (the Contacts screen's and Contacts tab's Customers view). Pickers leave this out: everyone. */
+  customers?: '1';
 };
 
 export type ContactPage = { items: ContactSummary[]; total: number; page: number; pageSize: number };

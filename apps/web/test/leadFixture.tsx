@@ -35,7 +35,7 @@ export function makeLead(overrides: Partial<LeadFull> = {}): LeadFull {
     contact: {
       id: 9, companyId: 4, company: { id: 4, number: 'CO-0245', name: 'Meridian Textiles' }, firstName: 'Tom', lastName: 'Hale',
       name: 'Tom Hale', designation: null, department: null, businessEmail: null, email: null, phone: null, mobile: null,
-      linkedinUrl: null, contactType: 'Other', isPrimary: false, isActive: true, headline: null, location: null, about: null,
+      linkedinUrl: null, contactType: 'Other', isPrimary: false, isActive: true, headline: null, location: null, customerSince: null, about: null,
       experience: [], education: [], skills: [], languages: [], updatedAt: '2026-11-20T10:00:00.000Z',
     },
     createdBy: null, activities: [], activityTotal: 0, callCount: 0, lastContact: null, assignments: [], tasks: [],

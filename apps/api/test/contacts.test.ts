@@ -135,6 +135,36 @@ describe('contacts API', () => {
     expect((await req('GET', '/api/contacts?sort=phoneNormalised', admin.cookie)).statusCode).toBe(400);
   });
 
+  it('GET /contacts?customers=1 lists only customers', async () => {
+    const admin = await as('ADMINISTRATOR');
+    const co = await makeCompany();
+    const won = await makeContact({ companyId: co.id, firstName: 'Cara', lastName: 'Won' });
+    await makeContact({ companyId: co.id, firstName: 'Pete', lastName: 'Prospect' });
+    await prisma.contact.update({ where: { id: won.id }, data: { customerSince: new Date('2026-11-20T10:00:00Z') } });
+    const only = (await req('GET', '/api/contacts?customers=1', admin.cookie)).json();
+    expect(only.total).toBe(1);
+    expect(only.items.map((c: { id: number }) => c.id)).toEqual([won.id]);
+    expect((await req('GET', `/api/contacts?customers=1&companyId=${co.id}`, admin.cookie)).json().total).toBe(1);
+    // Off by default (pickers, Mailer, quotations, projects) and with customers=0: everyone.
+    expect((await req('GET', '/api/contacts', admin.cookie)).json().total).toBe(2);
+    expect((await req('GET', '/api/contacts?customers=0', admin.cookie)).json().total).toBe(2);
+    expect((await req('GET', '/api/contacts?customers=yes', admin.cookie)).statusCode).toBe(400);
+  });
+
+  it('the summary carries customerSince', async () => {
+    const admin = await as('ADMINISTRATOR');
+    const co = await makeCompany();
+    const won = await makeContact({ companyId: co.id, lastName: 'Aaa' });
+    const other = await makeContact({ companyId: co.id, lastName: 'Bbb' });
+    await prisma.contact.update({ where: { id: won.id }, data: { customerSince: new Date('2026-11-20T10:00:00Z') } });
+    const items = (await req('GET', '/api/contacts?sort=lastName', admin.cookie)).json().items;
+    expect(items).toMatchObject([
+      { id: won.id, customerSince: '2026-11-20T10:00:00.000Z' },
+      { id: other.id, customerSince: null },
+    ]);
+    expect((await req('GET', `/api/contacts/${won.id}`, admin.cookie)).json().customerSince).toBe('2026-11-20T10:00:00.000Z');
+  });
+
   it('check-duplicates auto on email, review on phone', async () => {
     const admin = await as('ADMINISTRATOR');
     const co = await makeCompany();

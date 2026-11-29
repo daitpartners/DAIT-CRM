@@ -2234,5 +2234,11 @@
   "Scheduled · {when}": "Programado · {when}",
   "Scheduled send": "Envío programado",
   "Moved to Drafts": "Movido a Borradores",
-  "Not sent: {reason}": "No enviado: {reason}"
+  "Not sent: {reason}": "No enviado: {reason}",
+  "Contacts view": "Vista de contactos",
+  "Customers": "Clientes",
+  "All people": "Todas las personas",
+  "Customer": "Cliente",
+  "No customers yet. Switch to All people to see everyone.": "Aún no hay clientes. Cambie a Todas las personas para ver a todos.",
+  "No customers match these filters. Switch to All people to see everyone.": "Ningún cliente coincide con estos filtros. Cambie a Todas las personas para ver a todos."
 }

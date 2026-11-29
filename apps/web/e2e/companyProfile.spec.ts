@@ -15,6 +15,10 @@ test('a manager adds a contact and makes them primary', async ({ page }) => {
 
   await page.getByRole('tab', { name: /Contacts/ }).click();
   await expect(page).toHaveURL(/#contacts$/);
+  // Decision 7: the tab opens on Customers; the seeded people are prospects, listed under All people.
+  const view = page.getByRole('tabpanel').getByRole('group', { name: 'Contacts view' });
+  await expect(view.getByRole('button', { name: 'Customers' })).toHaveAttribute('aria-pressed', 'true');
+  await view.getByRole('button', { name: 'All people' }).click();
   const priya = page.getByRole('row').filter({ hasText: 'Priya Raman' });
   await expect(priya).toBeVisible();
   await expect(priya.getByText('Primary', { exact: true })).toBeVisible();
@@ -131,6 +135,7 @@ test('deactivate a contact', async ({ page }) => {
   const stamp = Date.now();
   await openNorthwind(page);
   await page.getByRole('tab', { name: /Contacts/ }).click();
+  await page.getByRole('tabpanel').getByRole('group', { name: 'Contacts view' }).getByRole('button', { name: 'All people' }).click();
 
   await page.getByRole('tabpanel').getByRole('button', { name: 'Add contact' }).click();
   const modal = page.getByRole('dialog', { name: 'Add contact' });

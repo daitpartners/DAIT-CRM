@@ -14,16 +14,21 @@ import { usePageClamp, useUrlListState } from '../../hooks/useUrlListState';
 import { errorText } from '../../i18n/labels';
 import { useLang, useT } from '../../i18n/useT';
 import { ContactModal } from '../companies/ContactModal';
+import { ContactsViewSwitch, CustomerBadge, useContactsView } from './ContactsView';
 
 const PAGE_SIZE = 25;
 
-/** Every contact the user can see, across companies (section F, contacts page). */
+/**
+ * Every contact the user can see, across companies (section F, contacts page). Opens on Customers and switches to
+ * All people (decision 7, lead per person).
+ */
 export function ContactsList() {
   const t = useT();
   const lang = useLang();
   const me = useCurrentUser();
   const canManage = me.can('manage_companies');
   const { params, set: update, reset, search } = useUrlListState({ sorts: CONTACT_SORTS, defaultSort: 'lastName', extra: ['contactType'] });
+  const [allPeople, setAllPeople] = useContactsView();
   const query: ContactListQuery & Pick<typeof params, 'page' | 'sort' | 'dir'> = {
     page: params.page,
     pageSize: PAGE_SIZE,
@@ -31,6 +36,7 @@ export function ContactsList() {
     dir: params.dir,
     q: params.q,
     contactType: params.contactType,
+    customers: allPeople ? undefined : '1',
   };
   const { data, isPending, error } = useContacts(query);
   const { data: lookups } = useLookups();
@@ -55,6 +61,11 @@ export function ContactsList() {
 
   const rows = data?.items;
   const filtered = Boolean(query.q || query.contactType);
+  const emptyText = isPending
+    ? t('Loading…')
+    : allPeople
+      ? filtered ? t('No contacts match these filters') : t('No contacts yet')
+      : filtered ? t('No customers match these filters. Switch to All people to see everyone.') : t('No customers yet. Switch to All people to see everyone.');
   const sortable = (column: ContactSort, label: string) => (
     <SortHeader key={column} label={label} column={column} sort={query.sort} dir={query.dir} onSort={onSort} />
   );
@@ -92,6 +103,13 @@ export function ContactsList() {
       <div className="page">
         <section className="card flush" aria-label={t('Contacts')}>
           <div className="filters">
+            <ContactsViewSwitch
+              allPeople={allPeople}
+              onChange={(next) => {
+                setAllPeople(next);
+                update({ page: undefined });
+              }}
+            />
             <label className="sr" htmlFor="flt-contact-type">
               {t('Contact type')}
             </label>
@@ -124,7 +142,7 @@ export function ContactsList() {
               rawHead
               head={head}
               isEmpty={isPending || !rows?.length}
-              empty={isPending ? t('Loading…') : filtered ? t('No contacts match these filters') : t('No contacts yet')}
+              empty={emptyText}
             >
               {rows?.map((c) => {
                 const mail = c.businessEmail ? safeUrl(`mailto:${c.businessEmail}`) : null;
@@ -132,6 +150,7 @@ export function ContactsList() {
                   <tr key={c.id}>
                     <td>
                       <strong>{contactName(c)}</strong>
+                      {c.customerSince ? <CustomerBadge /> : null}
                       {c.department ? <span className="cell-sub">{c.department}</span> : null}
                     </td>
                     <td>
