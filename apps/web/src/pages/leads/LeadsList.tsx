@@ -57,32 +57,6 @@ const oneOf = <T extends string>(list: readonly T[], v: string | undefined): T |
 /** A bulk assignment waiting for confirmation (and a note when leads change hands). */
 type PendingAssign = { ids: number[]; toUserId: number | null; toName: string; needsNote: boolean };
 
-/**
- * The Created by cell (lead per person, decision 5; it replaced the Created date and time): who created or imported the
- * lead, "—" when none is recorded, and for a lead that came from an upload the batch number on a small second line (a
- * link to the batch in the Data manager when it is there and the viewer may open it).
- */
-export function CreatedByCell({ name, batch, batchId }: { name: string | null; batch: string | null; batchId: number | null }) {
-  const t = useT();
-  const who = name ?? <span className="dim">—</span>;
-  if (!batch) return <>{who}</>;
-  const label = t('Import batch {number}', { number: batch });
-  return (
-    <>
-      {who}
-      {batchId !== null ? (
-        <Link to={`/leads/import/manager?batch=${batchId}`} className="cell-sub" title={label} aria-label={label} onClick={(e) => e.stopPropagation()}>
-          {batch}
-        </Link>
-      ) : (
-        <span className="cell-sub" title={label}>
-          {batch}
-        </span>
-      )}
-    </>
-  );
-}
-
 /** Leads module list (prototype V.leads2List): tiles, tab bar, filters, a paged table and bulk actions. */
 export function LeadsList() {
   const t = useT();
@@ -544,7 +518,8 @@ export function LeadsList() {
                         )}
                       </td>
                       <td className="muted nowrap">
-                        <CreatedByCell name={l.createdBy?.name ?? null} batch={l.importBatch} batchId={l.importBatchId ?? null} />
+                        {/* Created by (lead per person, decision 5): who created or imported the lead, in place of the date. */}
+                        {l.createdBy?.name ?? dim}
                       </td>
                     </tr>
                   );

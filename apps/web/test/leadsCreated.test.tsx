@@ -16,13 +16,13 @@ const manager: Me = {
 const lead = (id: number, extra: Partial<LeadSummary>): LeadSummary => ({
   id, number: `LD-10${id}`, leadType: 'Prospect', companyName: `Company ${id}`, companyId: null, company: null, contact: null,
   country: 'India', outreachLanguage: 'en', city: null, leadSource: 'Import', status: 'New', priority: 'Medium', assignedTo: null,
-  nextFollowUp: null, isOverdue: false, archivedAt: null, createdAt: '2026-11-26T14:05:00.000Z', importBatch: null, importBatchId: null,
+  nextFollowUp: null, isOverdue: false, archivedAt: null, createdAt: '2026-11-26T14:05:00.000Z', importBatch: null,
   updatedAt: '2026-11-26T14:05:00.000Z', ...extra,
 } as LeadSummary);
 
 const items = [
-  lead(1, { importBatch: 'IMPORT-2026-11-22', importBatchId: 7, createdBy: { id: 9, name: 'Deepak Singh' } }),
-  lead(2, { importBatch: 'CSV-20261120-0915', importBatchId: null, createdBy: { id: 9, name: 'Deepak Singh' } }),
+  lead(1, { importBatch: 'IMPORT-2026-11-22', createdBy: { id: 9, name: 'Deepak Singh' } }),
+  lead(2, { importBatch: 'CSV-20261120-0915', createdBy: { id: 9, name: 'Deepak Singh' } }),
   lead(3, { createdBy: { id: 4, name: 'Neha Kapoor' }, contact: { id: 31, name: 'Amanda Reyes', email: null, linkedinUrl: 'https://www.linkedin.com/in/amanda' } }),
   lead(4, { createdBy: null }),
 ];
@@ -116,30 +116,17 @@ describe('Leads list columns (one lead per person, owner decision 5)', () => {
   });
 });
 
-describe('Leads list: Created by shows who created the lead and the upload it came from', () => {
-  it('the creator\'s name; an import links its batch number to the Data manager; no creator shows "—"', async () => {
+describe('Leads list: Created by shows who created or imported the lead, name only', () => {
+  it('the creator\'s name, with no batch number or link (also for an import); no creator shows "—"', async () => {
     renderList(manager);
     await screen.findByText('Company 1');
     const imported = createdCell('LD-101');
     expect(imported).toHaveClass('muted', 'nowrap');
-    expect(imported).toHaveTextContent(/^Deepak SinghIMPORT-2026-11-22$/);
-    const link = within(imported).getByRole('link', { name: 'Import batch IMPORT-2026-11-22' });
-    expect(link).toHaveAttribute('href', '/leads/import/manager?batch=7');
-    expect(link).toHaveClass('cell-sub');
-
-    // An older CSV import (not in the Data manager): the number as plain text.
-    const csv = createdCell('LD-102');
-    expect(within(csv).queryByRole('link')).toBeNull();
-    expect(within(csv).getByText('CSV-20261120-0915')).toHaveAttribute('title', 'Import batch CSV-20261120-0915');
-    // A lead made by hand: the name only; no creator: a dash.
+    expect(imported).toHaveTextContent(/^Deepak Singh$/);
+    expect(within(imported).queryByRole('link')).toBeNull();
+    expect(createdCell('LD-102')).toHaveTextContent(/^Deepak Singh$/);
     expect(createdCell('LD-103')).toHaveTextContent(/^Neha Kapoor$/);
     expect(createdCell('LD-104')).toHaveTextContent(/^—$/);
     expect(within(createdCell('LD-104')).getByText('—')).toHaveClass('dim');
-  });
-
-  it('in Spanish', async () => {
-    renderList({ ...manager, language: 'es' });
-    await screen.findByText('Company 1');
-    expect(within(createdCell('LD-101')).getByRole('link', { name: 'Lote de importación IMPORT-2026-11-22' })).toBeInTheDocument();
   });
 });

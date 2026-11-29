@@ -731,28 +731,28 @@ describe('leads API', () => {
 });
 
 describe('Leads list: the upload a lead came from (26 Nov 2026)', () => {
-  it('returns importBatch on every row, and the Data manager batch id only to people who may open it', async () => {
+  it('returns importBatch on every row (the Created by column shows the name only, no batch link)', async () => {
     const admin = await as('ADMINISTRATOR');
     const rep = await as('SALES_REPRESENTATIVE');
-    const batch = await prisma.importBatch.create({
+    await prisma.importBatch.create({
       data: { number: 'IMPORT-2026-11-22', language: 'en', leadType: 'Prospect', status: 'Imported', createdById: admin.user.id },
     });
     const fromWizard = await makeLead({ importBatch: 'IMPORT-2026-11-22', assignedToId: rep.user.id });
     const fromCsv = await makeLead({ importBatch: 'CSV-20261120-0915', assignedToId: rep.user.id });
     const byHand = await makeLead({ assignedToId: rep.user.id });
-    type Row = { id: number; importBatch: string | null; importBatchId: number | null; createdAt: string };
+    type Row = { id: number; importBatch: string | null; importBatchId?: number; createdAt: string };
     const rows = async (cookie: string) => new Map(((await req('GET', '/api/leads', cookie)).json().items as Row[]).map((r) => [r.id, r]));
 
     const seen = await rows(admin.cookie);
-    expect(seen.get(fromWizard.id)).toMatchObject({ importBatch: 'IMPORT-2026-11-22', importBatchId: batch.id });
-    // An older CSV import has no batch in the Data manager: its number only.
-    expect(seen.get(fromCsv.id)).toMatchObject({ importBatch: 'CSV-20261120-0915', importBatchId: null });
-    expect(seen.get(byHand.id)).toMatchObject({ importBatch: null, importBatchId: null });
-    // The timestamp keeps its time of day (the cell shows date and time).
+    expect(seen.get(fromWizard.id)).toMatchObject({ importBatch: 'IMPORT-2026-11-22' });
+    expect(seen.get(fromCsv.id)).toMatchObject({ importBatch: 'CSV-20261120-0915' });
+    expect(seen.get(byHand.id)).toMatchObject({ importBatch: null });
+    // The Data manager batch id is no longer looked up for the list (its only reader, the batch link, is gone).
+    expect(seen.get(fromWizard.id)!.importBatchId).toBeUndefined();
     expect(seen.get(byHand.id)!.createdAt).toBe(byHand.createdAt.toISOString());
 
     const repSees = await rows(rep.cookie);
-    expect(repSees.get(fromWizard.id)).toMatchObject({ importBatch: 'IMPORT-2026-11-22', importBatchId: null });
+    expect(repSees.get(fromWizard.id)).toMatchObject({ importBatch: 'IMPORT-2026-11-22' });
   });
 
   it('sorting by Created still works', async () => {

@@ -228,14 +228,8 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
         prisma.task.count({ where: followUpTasks(user, { lt: dateOnly(today) }, standIns) }),
         prisma.lead.count({ where: { AND: [live, tabWhere('unassigned', user, today, standIns), { leadType: 'Prospect' }] } }),
       ]);
-    // The batch number in the Created by cell links to the batch in the Data manager (Administrators and Managers).
-    const numbers = [...new Set(rows.map((r) => r.importBatch?.toUpperCase()).filter((n): n is string => !!n))];
-    const batches = numbers.length > 0 && can(user.role, 'import_leads')
-      ? await prisma.importBatch.findMany({ where: { number: { in: numbers, mode: 'insensitive' } }, select: { id: true, number: true } })
-      : [];
-    const batchIds = new Map(batches.map((b) => [b.number.toUpperCase(), b.id]));
     return {
-      items: rows.map((r) => leadSummary(r, today, batchIds)),
+      items: rows.map((r) => leadSummary(r, today)),
       total,
       page: query.page,
       pageSize: query.pageSize,

@@ -61,11 +61,8 @@ function leadOverdue(l: { nextFollowUp: Date | null; status: string }, today: st
   return d !== null && d < today && !isClosedStatus(l.status);
 }
 
-/**
- * A row in the lead list. `batchIds` maps an import batch number to its Data manager batch id (only for viewers who may
- * open the Data manager): the Created by cell links the batch number to that batch.
- */
-export function leadSummary(l: LeadSummaryRow, today: string, batchIds?: ReadonlyMap<string, number>) {
+/** A row in the lead list. */
+export function leadSummary(l: LeadSummaryRow, today: string) {
   return {
     id: l.id,
     number: l.number,
@@ -91,7 +88,6 @@ export function leadSummary(l: LeadSummaryRow, today: string, batchIds?: Readonl
     createdAt: l.createdAt,
     // The upload it came from (Import leads wizard: IMPORT-…; older CSV import: CSV-…); null for a lead made by hand.
     importBatch: l.importBatch,
-    importBatchId: (l.importBatch && batchIds?.get(l.importBatch.toUpperCase())) ?? null,
     updatedAt: l.updatedAt,
   };
 }

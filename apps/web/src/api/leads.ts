@@ -35,8 +35,6 @@ export type LeadSummary = {
   createdAt: string;
   /** The upload it came from (IMPORT-… / CSV-…); null for a lead made by hand. */
   importBatch: string | null;
-  /** List only: the batch's Data manager id, when it is there and the viewer may open it. */
-  importBatchId?: number | null;
   /** Who created or imported the lead (the list's Created by); null when none is recorded. */
   createdBy: Ref | null;
   updatedAt: string;
