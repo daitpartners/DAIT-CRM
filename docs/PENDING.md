@@ -26,6 +26,9 @@ in the git history).
   `dait_crm-pre-lead-per-person.dump` (restoring it is the only way to undo the split). Open owner questions: undoing
   an import leaves people and leads it added through update rows; a contact added from the email panel gets a lead,
   but the open conversation moves to it with the next message.
+- **Live since 30 Nov 2026 as `58ff380`:** an import row that names a new person (added with their own lead) is no
+  longer counted as a conflict; step 4 and the batch page show it on its own line ("New people: …"). Backup before it:
+  `dait_crm-pre-import-new-people.dump`.
 - **There is no test copy on the server.** Each release was checked on the developer's machine (automatic tests and
   side-by-side screenshots against the prototype) and then put live by hand, only after you said "deploy". How that is
   done, and how to undo it, is in `docs/DEPLOYMENT.md`.
