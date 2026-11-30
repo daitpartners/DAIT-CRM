@@ -126,6 +126,7 @@ export function Sidebar({ me, open, onNavigate, collapsed = false, onCollapse }:
       {item('/leads', t('Leads'), 'leads', false, count(counts?.leads, String(counts?.leads)))}
       {item('/companies', t('Companies'), 'companies')}
       {item('/contacts', t('Contacts'), 'contacts')}
+      {item('/enquiries', t('Contact Enquiries'), 'inbox')}
       {me.rights.includes('use_email') ? item('/email', t('Email'), 'mail', false, count(counts?.mailUnread, String(counts?.mailUnread))) : null}
       {me.rights.includes('use_email') ? item('/mailer', t('Mailer'), 'send', false, count(counts?.mailerLive, many(counts?.mailerLive, '1 live', '{n} live')), true) : null}
       {item('/calendar', t('Calendar'), 'calendar')}

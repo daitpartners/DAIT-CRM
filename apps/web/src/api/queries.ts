@@ -132,6 +132,10 @@ export const keys = {
   /** Prefix of every notification query. */
   notificationsAll: ['notifications'] as const,
   notifications: (page: number) => ['notifications', 'list', page] as const,
+  /** Prefix of every website enquiry query (release 1D): invalidate after a review decision or spam. */
+  enquiriesAll: ['enquiries'] as const,
+  enquiries: (tab: string, s: string) => ['enquiries', 'list', tab, s] as const,
+  enquiry: (number: string) => ['enquiries', 'detail', number] as const,
 };
 
 export function useMe() {

@@ -18,7 +18,7 @@ describe('lead constants', () => {
     expect(PRIORITIES).toEqual(['High', 'Medium', 'Low']);
     expect(TASK_ORIGINS).toEqual(['follow_up', 'new_assignment', 'transfer', 'manual', 'quotation', 'email_follow_up']);
     expect(ACTIVITY_TYPES).toContain('call');
-    expect(ACTIVITY_TYPES).toHaveLength(11);
+    expect(ACTIVITY_TYPES).toHaveLength(12);
   });
 });
 

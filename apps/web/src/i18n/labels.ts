@@ -490,6 +490,11 @@ export function errorText(t: TFn, code: string, vars: Record<string, string | nu
       return t('Please check the highlighted fields');
     case 'stale':
       return t('Someone else changed this record. Reload and try again.');
+    // Website enquiries (release 1D): someone decided first.
+    case 'not_needs_review':
+      return t('This enquiry has already been reviewed.');
+    case 'already_spam':
+      return t('This enquiry is already marked as spam.');
     case 'not_accepted':
       return t('Only an accepted quotation can become a project.');
     case 'invalid_project':

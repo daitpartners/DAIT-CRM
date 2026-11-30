@@ -31,7 +31,7 @@ export function taskEndTime(start: string, minutes: number): string {
 }
 
 export const ACTIVITY_TYPES = [
-  'call', 'email', 'meeting', 'note', 'research', 'status', 'assign', 'transfer', 'ai', 'created', 'quote',
+  'call', 'email', 'meeting', 'note', 'research', 'status', 'assign', 'transfer', 'ai', 'created', 'quote', 'enquiry',
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 

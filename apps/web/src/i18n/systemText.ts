@@ -78,6 +78,8 @@ const TIMELINE: Rule[] = [
   [/^Linked to company (\S+)$/, (t, m) => t('Linked to company {number}', { number: m[1]! })],
   [/^Research found \(not verified\)$/, (t) => t('Research found (not verified)')],
   [/^Accepted from research$/, (t) => t('Accepted from research')],
+  // Release 1D: a website enquiry on the person's lead (the first 80 characters of the message, as stored).
+  [/^Website enquiry (ENQ-\d+) · (.*)$/, (t, m) => t('Website enquiry {number} · {text}', { number: m[1]!, text: m[2]! })],
 ];
 
 /** AI research history: trigger, engine and the whole-line results. */

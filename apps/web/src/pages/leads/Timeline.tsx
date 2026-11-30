@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { safeUrl } from '@dait-crm/shared';
 import { LEAD_ACTIVITY_PAGE_SIZE, useEarlierActivities, type ActivityRow, type LeadFull } from '../../api/leads';
 import { Icons } from '../../components/Icons';
@@ -9,8 +10,11 @@ import { timelineBody, timelineTitle } from '../../i18n/systemText';
 
 const ICON: Record<string, keyof typeof Icons> = {
   call: 'phone', email: 'mail', meeting: 'calendar', note: 'note', research: 'search', status: 'flag',
-  assign: 'user', transfer: 'swap', ai: 'spark', created: 'star', quote: 'note',
+  assign: 'user', transfer: 'swap', ai: 'spark', created: 'star', quote: 'note', enquiry: 'inbox',
 };
+
+/** A website enquiry line's enquiry number ("Website enquiry ENQ-0012 · …"), for the link to its record. */
+const ENQUIRY_TITLE = /^Website enquiry (ENQ-\d+) · /;
 
 /**
  * One timeline row: icon by activity type on the prototype's colour for that type, title, body, a status change as
@@ -20,6 +24,8 @@ export function TimelineEntry({ activity: a, last, extra }: { activity: Activity
   const t = useT();
   const { relative } = useFormatDate();
   const link = safeUrl(a.url);
+  const title = timelineTitle(t, a.title, a.activityType);
+  const enquiry = a.activityType === 'enquiry' ? ENQUIRY_TITLE.exec(a.title)?.[1] : undefined;
   return (
     <li className="tl">
       <div className="rail" aria-hidden="true">
@@ -27,7 +33,7 @@ export function TimelineEntry({ activity: a, last, extra }: { activity: Activity
         {last ? null : <div className="line" />}
       </div>
       <div className="ev">
-        <strong>{timelineTitle(t, a.title, a.activityType)}</strong>
+        <strong>{enquiry ? <Link to={`/enquiries/${enquiry}`}>{title}</Link> : title}</strong>
         {a.body ? <div className="b pre">{timelineBody(t, a.title, a.body)}</div> : null}
         {link ? (
           <div className="b">

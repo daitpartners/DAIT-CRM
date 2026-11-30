@@ -143,7 +143,7 @@ textarea.in{height:auto;padding:10px 12px;resize:vertical;line-height:1.5}
 .tl .dot{width:30px;height:30px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;background:var(--tint)}
 .tl .dot svg{width:15px;height:15px}
 /* Icon colours per activity type (prototype UI.timeline ACT), and the status change as badges (review #17). */
-.tl .dot.t-call,.tl .dot.t-research{background:#FBE4D4}.tl .dot.t-email{background:#E4D5FB}
+.tl .dot.t-call,.tl .dot.t-research{background:#FBE4D4}.tl .dot.t-email,.tl .dot.t-enquiry{background:#E4D5FB}
 .tl .dot.t-meeting,.tl .dot.t-assign,.tl .dot.t-status{background:#EFE6FD}
 .tl .dot.t-transfer,.tl .dot.t-quote{background:#FFF1E0}.tl .dot.t-ai{background:#FFF8EC}
 .tl .dot.t-created{background:#E6F6EC}.tl .dot.t-note{background:#EDE9F4}
@@ -1395,3 +1395,20 @@ select.in.pj-locked:disabled{opacity:1;color:var(--text);-webkit-text-fill-color
 .wm .sched-bar .sched-when{flex:1 1 calc(100% - 32px)}
 .wm .sched-bar .btn{height:30px}
 .wm .reply>.rnote.failed{margin:10px 12px 0}
+
+/* Contact Enquiries (release 1D, prototype views-enquiries.js inline styles): the wider side column, the kv's
+   120px labels, the read-only message, the review card's red border, the trace list and the linked records. */
+.enq-id{font-weight:600}
+td.enq-req{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.col-side.enq-side{max-width:420px}
+.enq-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.enq-head h2{margin:0}
+.kv.enq-kv{grid-template-columns:120px 1fr}
+.kv dd.enq-msg{font-weight:400;color:var(--body);line-height:1.5;white-space:pre-wrap}
+.enq-filter{color:var(--muted);font-weight:400}
+.enq-actions{display:flex;gap:10px;justify-content:flex-end}
+.card.enq-review{border-color:var(--bad-fg)}
+.enq-review-text{font-size:13px;color:var(--body)}
+.enq-trace{margin:0;padding-left:18px;font-size:13px;color:var(--body);display:flex;flex-direction:column;gap:8px}
+.enq-links{display:flex;flex-direction:column;gap:8px}
+@media (max-width:899.98px){.col-side.enq-side{max-width:none}}

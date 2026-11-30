@@ -583,3 +583,37 @@ describe('lead email form: a refused send keeps its draft (review fix round 1)',
     expect(deletes(again)).toEqual([]);
   });
 });
+
+describe('lead page timeline: website enquiry line (release 1D)', () => {
+  it('shows the enquiry line with an icon, its title linking to the enquiry', async () => {
+    const enquiryLine = {
+      id: 31, leadId: 5, activityType: 'enquiry', title: 'Website enquiry ENQ-0012 · Need a quote for ERP implementation, 40 users.',
+      body: null, url: null, statusFrom: null, statusTo: null, relatedType: 'enquiry', relatedId: 12, by: null,
+      occurredAt: '2026-11-18T09:42:00.000Z',
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/leads/5') return Response.json({ ...baseLead, activities: [enquiryLine], activityTotal: 1 });
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+    render(
+      <QueryClientProvider client={setup()}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/leads/5']}>
+            <Routes>
+              <Route path="/leads/:id" element={<LeadPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    // The lead's history is under the bottom card's Calls tab.
+    await userEvent.setup().click(await screen.findByRole('tab', { name: /^Calls/ }));
+    const link = await screen.findByRole('link', { name: 'Website enquiry ENQ-0012 · Need a quote for ERP implementation, 40 users.' });
+    expect(link).toHaveAttribute('href', '/enquiries/ENQ-0012');
+    const entry = link.closest('li')!;
+    const dot = entry.querySelector('.dot')!;
+    expect(dot).toHaveClass('t-enquiry');
+    expect(dot.querySelector('svg')).not.toBeNull();
+    expect(within(entry as HTMLElement).getByText(/^System ·/)).toBeInTheDocument();
+  });
+});

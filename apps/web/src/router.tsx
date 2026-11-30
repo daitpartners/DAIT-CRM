@@ -3,6 +3,7 @@ import { RequireAuth } from './components/RequireAuth';
 import { CalendarPage } from './pages/calendar/CalendarPage';
 import { Dashboard } from './pages/Dashboard';
 import { EmailPage } from './pages/email/EmailPage';
+import { EnquiriesPage } from './pages/enquiries/EnquiriesPage';
 import { CampaignPage } from './pages/mailer/CampaignPage';
 import { MailerPage } from './pages/mailer/MailerPage';
 import { NotFound } from './pages/NotFound';
@@ -50,6 +51,8 @@ export const router = createBrowserRouter([
       { path: 'companies', element: <CompaniesList /> },
       { path: 'companies/:id', element: <CompanyProfile /> },
       { path: 'contacts', element: <ContactsList /> },
+      { path: 'enquiries', element: <EnquiriesPage /> },
+      { path: 'enquiries/:number', element: <EnquiriesPage /> },
       { path: 'email', element: <EmailPage /> },
       { path: 'email/new', element: <EmailPage /> },
       { path: 'email/:id', element: <EmailPage /> },
