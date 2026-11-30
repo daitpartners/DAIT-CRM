@@ -4,6 +4,7 @@ import type { EnquiryDetail, EnquiryShownStatus, EnquiryTab } from '@dait-crm/sh
 import { ApiError } from '../../api/client';
 import { useCompanies } from '../../api/companies';
 import { useEnquiries, useEnquiry, useMarkEnquirySpam, useResolveEnquiry } from '../../api/enquiries';
+import { useCurrentUser } from '../../api/useCurrentUser';
 import { Combobox, type ComboOption } from '../../components/Combobox';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { Icons } from '../../components/Icons';
@@ -15,6 +16,10 @@ import { useDebounce } from '../../hooks/useDebounce';
 import { useFormatDate } from '../../hooks/useFormatDate';
 import { errorText, leadStatusText } from '../../i18n/labels';
 import { useT, type TFn } from '../../i18n/useT';
+
+/** YYYY-MM-DD of an instant in a time zone. */
+const ymdIn = (iso: string, timeZone: string) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 
 /** The daitpartners.com Contact Us page (spec §3: the prototype's "Open public form ↗"). */
 const PUBLIC_FORM = 'https://daitpartners.com/contact/';
@@ -171,7 +176,18 @@ export function EnquiriesPage() {
             )}
           </Tabs>
         </div>
-        {sel ? <EnquiryPanel key={sel.number} enquiry={sel} /> : null}
+        {sel ? (
+          <EnquiryPanel key={sel.number} enquiry={sel} />
+        ) : selected && detail.error ? (
+          // An unknown number in the address, or a failed load: said in the side column, as the list says its errors.
+          <aside className="col-side enq-side" aria-label={selected}>
+            <section className="card">
+              <div className="empty" role="alert">
+                {errorText(t, detail.error instanceof ApiError ? detail.error.code : 'unknown')}
+              </div>
+            </section>
+          </aside>
+        ) : null}
       </div>
     </>
   );
@@ -183,6 +199,7 @@ function EnquiryPanel({ enquiry: e }: { enquiry: EnquiryDetail }) {
   const toast = useToast();
   const confirm = useConfirm();
   const { dateTime } = useFormatDate();
+  const me = useCurrentUser();
   const spam = useMarkEnquirySpam();
   const fail = (err: unknown) => toast(errorText(t, err instanceof ApiError ? err.code : 'unknown'), 'warn');
   const dash = (v: string | null) => v ?? '—';
@@ -199,6 +216,12 @@ function EnquiryPanel({ enquiry: e }: { enquiry: EnquiryDetail }) {
   }
 
   const passed = e.spamCheck.startsWith('Passed');
+  // A trace step's time inline (prototype "Validated and stored · 09:42:03"): the time with seconds in the viewer's
+  // zone; a step on another day than the submission (a later review) shows its date and time.
+  const stepTime = (iso: string) =>
+    ymdIn(iso, me.timezone) === ymdIn(e.submittedAt, me.timezone)
+      ? new Intl.DateTimeFormat('en-GB', { timeZone: me.timezone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
+      : dateTime(iso);
   return (
     <aside className="col-side enq-side" aria-label={e.number}>
       <section className="card">
@@ -243,9 +266,7 @@ function EnquiryPanel({ enquiry: e }: { enquiry: EnquiryDetail }) {
         <h2>{t('Processing trace')}</h2>
         <ol className="enq-trace">
           {e.trace.map((step, i) => (
-            <li key={i} title={dateTime(step.at)}>
-              {step.text}
-            </li>
+            <li key={i}>{`${step.text} · ${stepTime(step.at)}`}</li>
           ))}
         </ol>
       </section>
@@ -297,7 +318,8 @@ function ReviewCard({ enquiry: e }: { enquiry: EnquiryDetail }) {
 
   const options = useMemo<ComboOption[]>(() => {
     const label = (c: { number: string; name: string }) => `${c.number} · ${c.name}`;
-    const first = e.candidates.map((c) => ({ value: String(c.id), label: label(c) }));
+    // Candidates as the prototype names them, "Name (CO-…)"; every other company "CO-… · name".
+    const first = e.candidates.map((c) => ({ value: String(c.id), label: `${c.name} (${c.number})` }));
     const seen = new Set(first.map((o) => o.value));
     const rest = (companies.data?.items ?? [])
       .filter((c) => c.status !== 'Closed' && !seen.has(String(c.id)))
@@ -309,8 +331,8 @@ function ReviewCard({ enquiry: e }: { enquiry: EnquiryDetail }) {
     resolve.mutate(
       { number: e.number, companyId: choice === 'new' ? 'new' : Number(choice) },
       {
-        onSuccess: ({ leadId }) => {
-          toast(t('Lead created from {number}', { number: e.number }));
+        onSuccess: ({ leadId, leadNumber }) => {
+          toast(t('Lead {lead} created from {number}', { lead: leadNumber, number: e.number }));
           navigate(`/leads/${leadId}`);
         },
         onError: (err) => toast(errorText(t, err instanceof ApiError ? err.code : 'unknown'), 'warn'),

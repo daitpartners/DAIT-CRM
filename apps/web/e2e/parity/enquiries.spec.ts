@@ -11,7 +11,8 @@ import { PARITY_OUT, PARITY_VIEWPORT, captureParity } from './_shared';
  * screen shows, are written straight into the e2e database on the seeded companies and leads (the public intake
  * cannot make every status on demand): Enrichment pending (Northwind, research running), Needs review (two candidates),
  * Processed (Orbit), Processed · existing company and Processed · existing lead (Meridian), and Spam. The company
- * research states are put back and the enquiries deleted afterwards. The prototype side opens prototype/index.html.
+ * research states are put back and the enquiries deleted afterwards. The Northwind lead is shown as a lead from the
+ * first enquiry (its "Original enquiry" card) and unlinked again. The prototype side opens prototype/index.html.
  */
 const DB = process.env.E2E_DATABASE_URL ?? 'postgresql://mac@localhost:5432/dait_crm_e2e';
 const PROTO = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), '../../../../prototype/index.html')).href;
@@ -97,12 +98,21 @@ test('enquiries parity: prototype and app side by side, every status', async ({ 
     await expect(page.getByRole('heading', { name: 'Manual review required' })).toBeVisible();
     await captureParity(page, 'enquiries-review');
 
+    // The lead page of a lead from an enquiry: the "Original enquiry" side card (prototype LD-2041).
+    const northwind = leadOf('CO-0318');
+    const enquiryId = sql(`SELECT id FROM contact_enquiries WHERE number = ${lit(numbers[0]!)}`);
+    sql(`UPDATE leads SET enquiry_id = ${enquiryId} WHERE id = ${northwind}`);
+    await page.goto(`/leads/${northwind}`);
+    await expect(page.getByRole('heading', { name: /^Original enquiry/ })).toBeVisible();
+    await captureParity(page, 'lead-enquiry');
+
     // The prototype, same viewport, fresh context (it keeps its data in localStorage).
     const browser = await chromium.launch();
     const proto = await (await browser.newContext({ viewport: PARITY_VIEWPORT })).newPage();
     mkdirSync(PARITY_OUT, { recursive: true });
     for (const [hash, name, scroll] of [
       ['#/enquiries', 'enquiries', false], ['#/enquiries', 'enquiries-scrolled', true], ['#/enquiries/ENQ-0771', 'enquiries-review', false],
+      ['#/leads/LD-2041', 'lead-enquiry', false],
     ] as const) {
       await proto.goto(`${PROTO}${hash}`);
       await proto.waitForTimeout(500);
@@ -111,6 +121,7 @@ test('enquiries parity: prototype and app side by side, every status', async ({ 
     }
     await browser.close();
   } finally {
+    sql(`UPDATE leads SET enquiry_id = NULL WHERE company_id = ${co('CO-0318')}`);
     sql(`DELETE FROM contact_enquiries WHERE number IN (${numbers.map(lit).join(',')})`);
     for (const pair of research.split(',')) {
       const [number, status] = pair.split('=');

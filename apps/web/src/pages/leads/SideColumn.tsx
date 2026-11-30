@@ -21,7 +21,7 @@ import { taskTitle } from '../../i18n/systemText';
 /**
  * Right column of the lead page, in the prototype's order (views-leads2.js): without a contact the "No contact yet"
  * card, then the company card; with a contact, Skills & languages; Projects; Coming up (only when something is
- * scheduled). Original enquiry appears once leads come from enquiries (1D).
+ * scheduled); Original enquiry (a lead from a website enquiry, release 1D).
  */
 export function SideColumn({ lead, live, onEditSkills }: { lead: LeadFull; live: boolean; onEditSkills?: () => void }) {
   const t = useT();
@@ -54,6 +54,7 @@ export function SideColumn({ lead, live, onEditSkills }: { lead: LeadFull; live:
       ) : null}
       {lead.companyId !== null ? <ProjectsCard companyId={lead.companyId} leadId={lead.id} /> : null}
       <ComingUp lead={lead} />
+      {lead.enquiry ? <OriginalEnquiry enquiry={lead.enquiry} /> : null}
     </aside>
   );
 }
@@ -246,6 +247,26 @@ function ComingUp({ lead }: { lead: LeadFull }) {
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+/**
+ * Prototype "Original enquiry" card (views-lead-detail.js): read only badge, the quoted message, then the submitted
+ * date and time · the enquiry's number linking to its record.
+ */
+function OriginalEnquiry({ enquiry }: { enquiry: NonNullable<LeadFull['enquiry']> }) {
+  const t = useT();
+  const { dateTime } = useFormatDate();
+  return (
+    <section className="card side-card enq-card" aria-labelledby="lead-enq-title">
+      <h2 id="lead-enq-title">
+        {t('Original enquiry')} <span className="badge b-grey">{t('read only')}</span>
+      </h2>
+      <div className="enq-quote">"{enquiry.message}"</div>
+      <div className="enq-when">
+        {dateTime(enquiry.submittedAt)} · <Link to={`/enquiries/${enquiry.number}`}>{enquiry.number}</Link>
+      </div>
     </section>
   );
 }

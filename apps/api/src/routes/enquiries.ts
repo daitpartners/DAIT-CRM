@@ -176,10 +176,11 @@ export const enquiryRoutes: FastifyPluginAsync = async (app) => {
             reviewedById: user.id, reviewedAt,
           },
         });
-        return { id: enquiry.id, leadId: link.leadId, status };
+        return { id: enquiry.id, leadId: link.leadId, leadNumber: lead.number, status };
       });
       request.log.info({ enquiryId: result.id, leadId: result.leadId, userId: user.id }, 'enquiry review decided');
-      return { leadId: result.leadId };
+      // The number too, for the screen's "Lead LD-… created from ENQ-…".
+      return { leadId: result.leadId, leadNumber: result.leadNumber };
     } catch (err) {
       if (err instanceof Conflict) return reply.code(409).send({ error: err.code });
       throw err;

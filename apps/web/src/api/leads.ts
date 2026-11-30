@@ -177,6 +177,8 @@ export type LeadFull = LeadDetail & {
   lastContact: { type: string; at: string } | null;
   assignments: AssignmentRow[];
   tasks: TaskRow[];
+  /** The website enquiry the lead came from (release 1D), for the "Original enquiry" card; absent or null otherwise. */
+  enquiry?: { number: string; message: string; submittedAt: string } | null;
 };
 
 /** Activities shown per page on the lead page (the API's page size). */

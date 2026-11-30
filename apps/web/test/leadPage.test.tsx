@@ -617,3 +617,38 @@ describe('lead page timeline: website enquiry line (release 1D)', () => {
     expect(within(entry as HTMLElement).getByText(/^System ·/)).toBeInTheDocument();
   });
 });
+
+describe('lead page: Original enquiry card (release 1D, prototype views-lead-detail.js)', () => {
+  function showLead(lead: LeadFull) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/leads/5') return Response.json(lead);
+      return Response.json({ items: [], total: 0 });
+    }));
+    render(
+      <QueryClientProvider client={setup()}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/leads/5']}>
+            <Routes>
+              <Route path="/leads/:id" element={<LeadPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('a lead from an enquiry: read only badge, the quoted message, when · the enquiry number linking to it', async () => {
+    showLead({ ...baseLead, enquiry: { number: 'ENQ-0012', message: 'Need a quote for ERP, 40 users.', submittedAt: '2026-11-18T09:42:00.000Z' } });
+    const card = (await screen.findByRole('heading', { name: /^Original enquiry/ })).closest('section')!;
+    expect(within(card).getByText('read only')).toHaveClass('badge', 'b-grey');
+    expect(within(card).getByText('"Need a quote for ERP, 40 users."')).toBeInTheDocument();
+    expect(card).toHaveTextContent('18/11/2026, 09:42 · ENQ-0012');
+    expect(within(card).getByRole('link', { name: 'ENQ-0012' })).toHaveAttribute('href', '/enquiries/ENQ-0012');
+  });
+
+  it('any other lead has no such card', async () => {
+    showLead({ ...baseLead, enquiry: null });
+    await screen.findByRole('heading', { name: 'No contact yet' });
+    expect(screen.queryByRole('heading', { name: /^Original enquiry/ })).toBeNull();
+  });
+});

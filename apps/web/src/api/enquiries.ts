@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { EnquiryDetail, EnquiryList, EnquiryTab } from '@dait-crm/shared';
-import { api } from './client';
+import { ApiError, api } from './client';
 import { keys } from './queries';
 
 /** One tab of the Contact Enquiries list (newest first) and every tab's count; `s` searches number, name, email, company. */
@@ -20,6 +20,8 @@ export function useEnquiry(number: string | undefined) {
     queryKey: keys.enquiry(number ?? ''),
     queryFn: () => api<EnquiryDetail>(`/api/enquiries/${encodeURIComponent(number!)}`),
     enabled: Boolean(number),
+    // An unknown number is said at once; other failures are retried as usual.
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 3,
   });
 }
 
@@ -39,12 +41,12 @@ function useAfterDecision() {
     ]);
 }
 
-/** Decides a Needs review enquiry: an existing company or a new one. Answers the lead it created or joined. */
+/** Decides a Needs review enquiry: an existing company or a new one. Answers the lead (id, number) it created or joined. */
 export function useResolveEnquiry() {
   const after = useAfterDecision();
   return useMutation({
     mutationFn: ({ number, companyId }: { number: string; companyId: number | 'new' }) =>
-      api<{ leadId: number }>(`/api/enquiries/${encodeURIComponent(number)}/resolve`, { method: 'POST', body: { companyId } }),
+      api<{ leadId: number; leadNumber: string }>(`/api/enquiries/${encodeURIComponent(number)}/resolve`, { method: 'POST', body: { companyId } }),
     onSuccess: after,
   });
 }

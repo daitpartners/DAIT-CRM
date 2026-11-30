@@ -57,10 +57,10 @@ function stub(opts: { resolve?: Response; spam?: Response } = {}) {
     }
     const one = /^\/api\/enquiries\/(ENQ-\d+)$/.exec(url);
     if (one && method === 'GET') {
-      const r = ROWS.find((x) => x.number === one[1])!;
-      return Response.json(detail(r));
+      const r = ROWS.find((x) => x.number === one[1]);
+      return r ? Response.json(detail(r)) : Response.json({ error: 'not_found' }, { status: 404 });
     }
-    if (url === '/api/enquiries/ENQ-0003/resolve') return opts.resolve ?? Response.json({ leadId: 77 });
+    if (url === '/api/enquiries/ENQ-0003/resolve') return opts.resolve ?? Response.json({ leadId: 77, leadNumber: 'LD-2077' });
     if (/\/spam$/.test(url)) return opts.spam ?? Response.json({ ok: true });
     if (url.startsWith('/api/companies')) return Response.json(COMPANIES);
     return Response.json({});
@@ -145,7 +145,9 @@ describe('Contact Enquiries (prototype V.enquiries)', () => {
     // No editing anywhere in the original submission.
     expect(within(kv).queryByRole('textbox')).toBeNull();
     expect(within(panel).getByRole('heading', { name: 'Processing trace' })).toBeInTheDocument();
-    expect(within(panel).getByText('Validated and stored')).toBeInTheDocument();
+    // Each step with its time inline (prototype "Validated and stored · 09:42:03"), in the viewer's zone.
+    expect(within(panel).getByText('Validated and stored · 09:42:00')).toBeInTheDocument();
+    expect(within(panel).getByText('Possible companies #7, #8: needs review · 09:42:01')).toBeInTheDocument();
     expect(within(panel).getByRole('heading', { name: 'Linked records' })).toBeInTheDocument();
     expect(within(panel).queryByRole('heading', { name: 'Manual review required' })).toBeNull();
     expect((await screen.findByRole('link', { name: 'ENQ-0001' })).closest('tr')).toHaveClass('sel');
@@ -159,16 +161,17 @@ describe('Contact Enquiries (prototype V.enquiries)', () => {
     // The app's company chooser (the prototype's select, searchable as its enhanceSelects makes long lists).
     const pick = within(card).getByRole('combobox', { name: 'Link to company' });
     // The first candidate is chosen to start with, as the prototype's select.
-    expect(pick).toHaveValue('CO-0007 · Meyer Bauhaus GmbH');
+    expect(pick).toHaveValue('Meyer Bauhaus GmbH (CO-0007)');
     await u.click(pick);
     const list = within(card).getByRole('listbox');
     await waitFor(() => expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'CO-0007 · Meyer Bauhaus GmbH', 'CO-0008 · Meyer Bau', 'CO-0009 · Orbit Fintech', 'Create a new company',
+      'Meyer Bauhaus GmbH (CO-0007)', 'Meyer Bau (CO-0008)', 'CO-0009 · Orbit Fintech', 'Create a new company',
     ]));
     await u.click(within(list).getByRole('option', { name: 'Create a new company' }));
     expect(pick).toHaveValue('Create a new company');
     await u.click(within(card).getByRole('button', { name: 'Confirm and create lead' }));
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/leads/77'));
+    expect(screen.getByText('Lead LD-2077 created from ENQ-0003')).toBeInTheDocument();
     expect(calls.find((c) => c.url === '/api/enquiries/ENQ-0003/resolve')).toMatchObject({ method: 'POST', body: { companyId: 'new' } });
   });
 
@@ -201,6 +204,14 @@ describe('Contact Enquiries (prototype V.enquiries)', () => {
     await u.click(within(dialog).getByRole('button', { name: 'Mark as spam' }));
     await waitFor(() => expect(calls.find((c) => c.url === '/api/enquiries/ENQ-0001/spam')).toMatchObject({ method: 'POST' }));
     expect(await screen.findByText('ENQ-0001 marked as spam')).toBeInTheDocument();
+  });
+
+  it('an unknown enquiry in the address says so in the side column', async () => {
+    stub();
+    show('/enquiries/ENQ-9999');
+    const side = await screen.findByRole('complementary', { name: 'ENQ-9999' });
+    expect(within(side).getByRole('alert')).toHaveTextContent('Not found');
+    expect(await screen.findByRole('link', { name: 'ENQ-0001' })).toBeInTheDocument();
   });
 
   it('a Spam enquiry has no Mark as spam button', async () => {

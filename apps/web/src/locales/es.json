@@ -2284,9 +2284,9 @@
   "matched / created": "encontrado / creado",
   "Company · {number} {name}": "Empresa · {number} {name}",
   "Create a new company": "Crear una empresa nueva",
-  "Lead created from {number}": "Lead creado a partir de {number}",
   "Manual review required": "Revisión manual necesaria",
   "The company name matched more than one record and no domain was available. Choose the right company or create a new one; a lead is created only after you decide.": "El nombre de la empresa coincide con más de un registro y no había dominio. Elija la empresa correcta o cree una nueva; el lead solo se crea cuando usted decida.",
   "Link to company": "Vincular a la empresa",
-  "Confirm and create lead": "Confirmar y crear lead"
+  "Confirm and create lead": "Confirmar y crear lead",
+  "Lead {lead} created from {number}": "Lead {lead} creado a partir de {number}"
 }

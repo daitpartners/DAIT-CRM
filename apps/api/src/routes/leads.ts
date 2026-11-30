@@ -361,6 +361,10 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
       // The AI line's Run research: only when the user can see the company (an unassigned lead's may be hidden).
       const companyVisible = row.companyId !== null && (await visibleCompanyIds(prisma, user, [row.companyId])).has(row.companyId);
       const viewer = await timelineViewer(prisma, user, activities);
+      // The website enquiry the lead came from (release 1D): the lead page's "Original enquiry" card.
+      const enquiry = row.enquiryId === null
+        ? null
+        : await prisma.contactEnquiry.findUnique({ where: { id: row.enquiryId }, select: { number: true, message: true, submittedAt: true } });
       return {
         ...leadDetail(row, today, await listedAddresses(prisma, row)),
         companyVisible,
@@ -370,6 +374,7 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
         lastContact: lastContact ? { type: lastContact.activityType, at: lastContact.occurredAt } : null,
         assignments: assignments.map(assignmentRow),
         tasks: tasks.map((t) => taskRow(t, today)),
+        enquiry,
       };
     },
   );

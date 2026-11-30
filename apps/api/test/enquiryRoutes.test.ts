@@ -143,8 +143,10 @@ describe('POST /api/enquiries/:number/resolve', () => {
 
     const res = await post(`/api/enquiries/${received.number}/resolve`, cookie, { companyId: kpmg.id });
     expect(res.statusCode).toBe(200);
-    const { leadId } = res.json<{ leadId: number }>();
+    const { leadId, leadNumber } = res.json<{ leadId: number; leadNumber: string }>();
     const lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    // The lead's number too, for the "Lead LD-… created from ENQ-…" toast.
+    expect(leadNumber).toBe(lead.number);
     expect(lead).toMatchObject({
       companyId: kpmg.id, assignedToId: owner.id, leadSource: 'Website Contact Form', leadType: 'Lead', status: 'New',
       enquiryId: received.id, createdById: null,
@@ -204,7 +206,7 @@ describe('POST /api/enquiries/:number/resolve', () => {
 
     const res = await post(`/api/enquiries/${received.number}/resolve`, cookie, { companyId: kpmg.id });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ leadId: theirs.id });
+    expect(res.json()).toEqual({ leadId: theirs.id, leadNumber: theirs.number });
     expect(await prisma.lead.findUniqueOrThrow({ where: { id: theirs.id } })).toEqual(theirs);
     expect(await prisma.lead.count()).toBe(1);
     expect(await prisma.contactEnquiry.findUniqueOrThrow({ where: { id: received.id } }))
@@ -248,5 +250,22 @@ describe('POST /api/enquiries/:number/spam', () => {
 
     expect((await post(`/api/enquiries/${received.number}/spam`, cookie)).statusCode).toBe(409);
     expect((await post('/api/enquiries/ENQ-9999/spam', cookie)).statusCode).toBe(404);
+  });
+});
+
+describe('GET /api/leads/:id: the original enquiry (lead page side card)', () => {
+  test('a lead from an enquiry carries its number, message and time; any other lead has null', async () => {
+    const admin = await makeUser({ role: 'ADMINISTRATOR' });
+    const received = await receiveEnquiry(submission({ companyName: 'Brand New Co', email: 'ana@brandnew.example' }));
+    expect(received.leadId).not.toBeNull();
+    const cookie = await signIn(app, admin);
+    const stored = await prisma.contactEnquiry.findUniqueOrThrow({ where: { id: received.id } });
+    const res = await get(`/api/leads/${received.leadId}`, cookie);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().enquiry).toEqual({
+      number: received.number, message: 'We need a new website for our launch.', submittedAt: stored.submittedAt.toISOString(),
+    });
+    const other = await makeLead({});
+    expect((await get(`/api/leads/${other.id}`, cookie)).json().enquiry).toBeNull();
   });
 });
