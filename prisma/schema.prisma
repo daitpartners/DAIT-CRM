@@ -454,6 +454,8 @@ model Company {
   importRowsMatched ImportRow[] @relation("ImportRowMatchedCompany")
   importRows        ImportRow[] @relation("ImportRowCompany")
 
+  contactEnquiries ContactEnquiry[]
+
   @@index([name])
   @@index([nameNormalised, country])
   @@index([country])
@@ -505,6 +507,7 @@ model Contact {
   quotations          Quotation[]
   projectStakeholders ProjectStakeholder[]
   importRows          ImportRow[]
+  contactEnquiries    ContactEnquiry[]
 
   @@index([businessEmail])
   @@index([phoneNormalised])
@@ -567,7 +570,7 @@ model Lead {
   status           String    @default("New")
   nextFollowUp     DateTime? @map("next_follow_up") @db.Date
   notes            String?
-  /// contact_enquiries does not exist yet; plain column until the Contact Us module adds the relation.
+  /// The website enquiry that created this lead (contact_enquiries.id); a plain column, no foreign key.
   enquiryId        Int?      @map("enquiry_id")
   enrichmentStatus String    @default("Pending") @map("enrichment_status")
   convertedTo      String?   @map("converted_to")
@@ -595,6 +598,8 @@ model Lead {
   enrichmentRuns EnrichmentRun[]
   sourceRecords  SourceRecord[]
   importRows     ImportRow[]
+
+  contactEnquiries ContactEnquiry[]
 
   @@index([status])
   @@index([assignedToId])
@@ -1238,4 +1243,44 @@ model MailBackfillAddress {
   firstSeenAt DateTime @default(now()) @map("first_seen_at")
 
   @@map("mail_backfill_addresses")
+}
+
+/// Website enquiries (release 1D): one row per Contact Us submission from daitpartners.com.
+/// The submitted columns (number .. submittedAt) are immutable: a BEFORE UPDATE trigger in the migration SQL refuses
+/// any change to them. The processing columns below them stay writable.
+model ContactEnquiry {
+  id               Int       @id @default(autoincrement())
+  /// ENQ-0001 upward; next_enquiry_number() over enquiry_number_seq, defined in the migration SQL.
+  number           String    @unique @default(dbgenerated("next_enquiry_number()"))
+  fullName         String    @map("full_name")
+  email            String
+  phone            String?
+  companyName      String    @map("company_name")
+  website          String?
+  message          String
+  consent          Boolean
+  sourcePage       String?   @map("source_page")
+  visitorIp        String?   @map("visitor_ip")
+  submittedAt      DateTime  @default(now()) @map("submitted_at")
+  /// ENQUIRY_STATUSES.
+  status           String
+  spamCheck        String    @default("Passed") @map("spam_check")
+  /// { at: string; text: string }[] — the processing steps with their times.
+  trace            Json      @default("[]")
+  leadId           Int?      @map("lead_id")
+  contactId        Int?      @map("contact_id")
+  companyId        Int?      @map("company_id")
+  /// number[] — candidate company ids for Needs review.
+  reviewCandidates Json      @default("[]") @map("review_candidates")
+  reviewedById     Int?      @map("reviewed_by_id")
+  reviewedAt       DateTime? @map("reviewed_at")
+
+  lead    Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  contact Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([email])
+  @@index([submittedAt])
+  @@map("contact_enquiries")
 }
