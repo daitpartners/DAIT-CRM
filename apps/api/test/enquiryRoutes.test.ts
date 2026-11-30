@@ -45,7 +45,7 @@ describe('GET /api/enquiries', () => {
     expect((await get('/api/enquiries/ENQ-0001')).statusCode).toBe(401);
   });
 
-  test('counts per tab (not narrowed by the search), newest first, Enrichment pending from the company research, search on number, name, email and company; a Sales Representative sees it all', async () => {
+  test('counts per tab (not narrowed by the search), newest first, Enrichment pending only while research is queued or running (Not started is Processed), search on number, name, email and company; a Sales Representative sees it all', async () => {
     const rep = await makeUser({ role: 'SALES_REPRESENTATIVE' });
     const done = await makeCompany({ name: 'Done Co' });
     await prisma.company.update({ where: { id: done.id }, data: { aiResearchStatus: 'Completed' } });
@@ -65,14 +65,15 @@ describe('GET /api/enquiries', () => {
     const all = await get('/api/enquiries', cookie);
     expect(all.statusCode).toBe(200);
     const body = all.json<EnquiryList>();
-    const counts = { all: 5, processed: 1, pending: 2, review: 1, spam: 1 };
+    const counts = { all: 5, processed: 2, pending: 1, review: 1, spam: 1 };
     expect(body.counts).toEqual(counts);
     expect(body.items.map((r) => r.number)).toEqual([e5, e4, e3, e2, e1].map((e) => e.number));
     expect(body.items.find((r) => r.number === e1.number)).toEqual({
       number: e1.number, fullName: 'Ana Ruiz', email: 'Ana@Done.example', companyName: 'Done Co', phone: null, message: 'Hello',
       submittedAt: t(1).toISOString(), status: 'Processed', shownStatus: 'Processed', lead: { id: lead.id, number: lead.number },
     });
-    expect(body.items.find((r) => r.number === e2.number)).toMatchObject({ status: 'Processed · existing company', shownStatus: 'Enrichment pending', lead: null });
+    // Research is not automatic: a company never researched is not "pending" anything.
+    expect(body.items.find((r) => r.number === e2.number)).toMatchObject({ status: 'Processed · existing company', shownStatus: 'Processed · existing company', lead: null });
     expect(body.items.find((r) => r.number === e5.number)).toMatchObject({ shownStatus: 'Enrichment pending' });
     expect(body.items.find((r) => r.number === e3.number)).toMatchObject({ shownStatus: 'Needs review' });
 
@@ -83,8 +84,8 @@ describe('GET /api/enquiries', () => {
       expect(b.counts).toEqual(counts);
       return b.items.map((r) => r.number);
     };
-    expect(await tab('tab=processed')).toEqual([e1.number]);
-    expect(await tab('tab=pending')).toEqual([e5.number, e2.number]);
+    expect(await tab('tab=processed')).toEqual([e2.number, e1.number]);
+    expect(await tab('tab=pending')).toEqual([e5.number]);
     expect(await tab('tab=review')).toEqual([e3.number]);
     expect(await tab('tab=spam')).toEqual([e4.number]);
     expect(await tab('tab=all')).toHaveLength(5);
@@ -115,7 +116,7 @@ describe('GET /api/enquiries', () => {
     expect(res.json<EnquiryDetail>()).toEqual({
       number: linked.number, fullName: 'Ana Ruiz', email: 'someone@example.com', companyName: 'Some Co', phone: '+44 1',
       message: 'Hello', submittedAt: linked.submittedAt.toISOString(), status: 'Processed · existing lead',
-      shownStatus: 'Enrichment pending', lead: { id: lead.id, number: lead.number },
+      shownStatus: 'Processed · existing lead', lead: { id: lead.id, number: lead.number },
       website: 'https://acme.example', sourcePage: '/contact/', spamCheck: 'Passed', trace,
       contact: { id: contact.id, name: 'Ana Ruiz' }, company: { id: acme.id, number: acme.number, name: 'ACME' },
       leadStatus: 'Contacted', candidates: [],
@@ -143,10 +144,13 @@ describe('POST /api/enquiries/:number/resolve', () => {
 
     const res = await post(`/api/enquiries/${received.number}/resolve`, cookie, { companyId: kpmg.id });
     expect(res.statusCode).toBe(200);
-    const { leadId, leadNumber } = res.json<{ leadId: number; leadNumber: string }>();
+    const { leadId, leadNumber, created, visible } = res.json<{ leadId: number; leadNumber: string; created: boolean; visible: boolean }>();
     const lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
     // The lead's number too, for the "Lead LD-… created from ENQ-…" toast.
     expect(leadNumber).toBe(lead.number);
+    // A new lead, owned by Carlos: the deciding Sales Representative may not open it.
+    expect(created).toBe(true);
+    expect(visible).toBe(false);
     expect(lead).toMatchObject({
       companyId: kpmg.id, assignedToId: owner.id, leadSource: 'Website Contact Form', leadType: 'Lead', status: 'New',
       enquiryId: received.id, createdById: null,
@@ -183,6 +187,7 @@ describe('POST /api/enquiries/:number/resolve', () => {
 
     const res = await post(`/api/enquiries/${a.number}/resolve`, cookie, { companyId: 'new' });
     expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ created: true, visible: true });
     const lead = await prisma.lead.findUniqueOrThrow({ where: { id: res.json<{ leadId: number }>().leadId } });
     expect(lead).toMatchObject({ assignedToId: null, leadSource: 'Website Contact Form', enquiryId: a.id });
     expect(await prisma.company.count({ where: { name: 'KPMG' } })).toBe(2);
@@ -206,7 +211,8 @@ describe('POST /api/enquiries/:number/resolve', () => {
 
     const res = await post(`/api/enquiries/${received.number}/resolve`, cookie, { companyId: kpmg.id });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ leadId: theirs.id, leadNumber: theirs.number });
+    // Joined, not created; unassigned, so the Sales Representative may open it.
+    expect(res.json()).toEqual({ leadId: theirs.id, leadNumber: theirs.number, created: false, visible: true });
     expect(await prisma.lead.findUniqueOrThrow({ where: { id: theirs.id } })).toEqual(theirs);
     expect(await prisma.lead.count()).toBe(1);
     expect(await prisma.contactEnquiry.findUniqueOrThrow({ where: { id: received.id } }))

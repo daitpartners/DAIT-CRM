@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { Prisma } from '@prisma/client';
 import type { EnquirySubmit } from '@dait-crm/shared';
 import { buildApp } from '../src/app';
 import { prisma } from '../src/db';
 import * as person from '../src/leads/person';
-import { receiveEnquiry } from '../src/enquiries/intake';
+import { processEnquiry, receiveEnquiry } from '../src/enquiries/intake';
 import { resetDb, seedLookups } from './helpers';
 import { makeCompany, makeContact, makeLead, makeUser } from './factory';
 
@@ -257,7 +258,8 @@ describe('receiveEnquiry', () => {
     const byWebsite = await makeCompany({ name: 'Something Else', website: 'https://acme-global.example' });
     const byPhone = await makeCompany({ name: 'Third' });
     await makeContact({ companyId: byPhone.id, phone: '+91 98765 43210' });
-    await makeCompany({ name: 'Acme Ltd' });
+    // "ACME inc." and "Acme Ltd" share the normalised name "acme" (legal forms dropped): a candidate too.
+    const byNormalised = await makeCompany({ name: 'Acme Ltd' });
     const user = await makeUser();
 
     const result = await receiveEnquiry(submission({
@@ -266,7 +268,7 @@ describe('receiveEnquiry', () => {
 
     expect(result).toMatchObject({ status: 'Needs review', leadId: null });
     const enquiry = await prisma.contactEnquiry.findUniqueOrThrow({ where: { id: result.id } });
-    expect(enquiry.reviewCandidates).toEqual([byName.id, byWebsite.id, byPhone.id]);
+    expect(enquiry.reviewCandidates).toEqual([byName.id, byWebsite.id, byPhone.id, byNormalised.id]);
     expect(enquiry).toMatchObject({ leadId: null, contactId: null, companyId: null });
     expect(await prisma.lead.count()).toBe(0);
     expect(await prisma.company.count()).toBe(4);
@@ -315,5 +317,116 @@ describe('receiveEnquiry', () => {
     expect(results.map((r) => r.status).sort()).toEqual(['Processed', 'Processed · existing company']);
     expect(await prisma.company.count()).toBe(1);
     expect(await prisma.lead.count()).toBe(2);
+  });
+});
+
+describe('final review fixes', () => {
+  test('"Acme" against a CRM company "Acme Ltd" (normalised name): Needs review with that candidate, no lead', async () => {
+    const acme = await makeCompany({ name: 'Acme Ltd' });
+
+    const result = await receiveEnquiry(submission({ email: 'ana@acme-mail.example', companyName: 'Acme' }));
+
+    expect(result).toMatchObject({ status: 'Needs review', leadId: null });
+    expect((await prisma.contactEnquiry.findUniqueOrThrow({ where: { id: result.id } })).reviewCandidates).toEqual([acme.id]);
+    expect(await prisma.lead.count()).toBe(0);
+  });
+
+  test('"Societe Generale" against "Société Générale" (accents folded): a candidate', async () => {
+    const sg = await makeCompany({ name: 'Société Générale' });
+
+    const result = await receiveEnquiry(submission({ email: 'ana@sg-mail.example', companyName: 'Societe Generale' }));
+
+    expect(result.status).toBe('Needs review');
+    expect((await prisma.contactEnquiry.findUniqueOrThrow({ where: { id: result.id } })).reviewCandidates).toEqual([sg.id]);
+  });
+
+  test('a punctuation-only company name never matches companies whose normalised name is empty', async () => {
+    await makeCompany({ name: '...' });
+
+    const result = await receiveEnquiry(submission({ email: 'ana@dots.example', companyName: '---' }));
+
+    expect(result.status).toBe('Processed');
+  });
+
+  test("a new company's domain is the business-email domain first, else the typed website's domain", async () => {
+    const business = await receiveEnquiry(submission({
+      email: 'ana@realco.example', companyName: 'RealCo', website: 'https://brand-site.example',
+    }));
+    expect(business.status).toBe('Processed');
+    expect(await prisma.company.findFirstOrThrow({ where: { name: 'RealCo' } })).toMatchObject({ domain: 'realco.example' });
+
+    const free = await receiveEnquiry(submission({
+      fullName: 'Raj', email: 'raj.k@gmail.com', companyName: 'Raj Prints', website: 'www.rajprints.example',
+    }));
+    expect(free.status).toBe('Processed');
+    expect(await prisma.company.findFirstOrThrow({ where: { name: 'Raj Prints' } })).toMatchObject({ domain: 'rajprints.example' });
+  });
+
+  test("the website lead never carries the company's main lead's import batch; outreach language copied from it", async () => {
+    const kpmg = await makeCompany({ name: 'KPMG', website: 'https://kpmg.com' });
+    await makeLead({ companyId: kpmg.id, importBatch: 'IMPORT-2026-11-22', outreachLanguage: 'es' });
+
+    const result = await receiveEnquiry(submission({ email: 'elaine@kpmg.com', companyName: 'KPMG' }));
+
+    expect(result.status).toBe('Processed · existing company');
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: result.leadId! } })).toMatchObject({ importBatch: null, outreachLanguage: 'es' });
+  });
+
+  test('an enquiry marked Spam, or already resolved, before its processing runs stays as it is (no writes, no notifications)', async () => {
+    const user = await makeUser();
+    const stored = () => prisma.contactEnquiry.create({
+      data: {
+        fullName: 'Ana Ruiz', email: 'ana@newco.example', companyName: 'NewCo', message: 'Hello', consent: true, status: 'Needs review',
+        trace: [{ at: new Date().toISOString(), text: 'Validated and stored' }],
+      },
+    });
+    const spam = await stored();
+    await prisma.contactEnquiry.update({ where: { id: spam.id }, data: { status: 'Spam', reviewedById: user.id, reviewedAt: new Date() } });
+    const resolved = await stored();
+    await prisma.contactEnquiry.update({ where: { id: resolved.id }, data: { reviewedById: user.id, reviewedAt: new Date() } });
+    const before = await prisma.contactEnquiry.findMany({ orderBy: { id: 'asc' } });
+
+    // The snapshots taken when they were stored (status Needs review), as receiveEnquiry passes them on.
+    expect(await processEnquiry(spam)).toMatchObject({ id: spam.id, status: 'Spam', leadId: null });
+    expect(await processEnquiry(resolved)).toMatchObject({ id: resolved.id, leadId: null });
+
+    expect(await prisma.contactEnquiry.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
+    expect(await prisma.company.count()).toBe(0);
+    expect(await prisma.lead.count()).toBe(0);
+    expect(await notificationsOf(user.id)).toEqual([]);
+  });
+
+  test('a failure of the store transaction logs only its kind (no personal data) and rethrows a plain error', async () => {
+    const error = vi.fn();
+    const spy = vi.spyOn(prisma, '$transaction').mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Invalid value "ana@newco.example" for fullName Ana Ruiz', { code: 'P2000', clientVersion: 'x' }),
+    );
+    try {
+      const failure = (await receiveEnquiry(submission(), { log: { error } }).catch((e: unknown) => e)) as Error;
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure.message).not.toContain('@');
+      expect(failure.message).not.toContain('Ana');
+      expect(failure).not.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(error.mock.calls[0])).not.toContain('@');
+      expect(JSON.stringify(error.mock.calls[0])).not.toContain('Ana');
+      expect(error.mock.calls[0]![0]).toEqual({ reason: 'P2000' });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await prisma.contactEnquiry.count()).toBe(0);
+  });
+
+  test('the route answers 500 (server_error) when the store fails', async () => {
+    const a = await app();
+    vi.stubEnv('WEBSITE_ENQUIRY_KEY', KEY);
+    const spy = vi.spyOn(prisma, '$transaction').mockRejectedValueOnce(new Error('value ana@newco.example rejected'));
+    try {
+      const res = await a.inject({ method: 'POST', url: '/api/public/enquiries', payload: submission(), headers: { 'x-enquiry-key': KEY } });
+      expect(res.statusCode).toBe(500);
+      expect(res.json()).toEqual({ error: 'server_error' });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

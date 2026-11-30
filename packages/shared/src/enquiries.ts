@@ -38,8 +38,11 @@ export const EnquirySubmitSchema = z.object({
 });
 export type EnquirySubmit = z.infer<typeof EnquirySubmitSchema>;
 
-/** Company research statuses that show a processed enquiry as "Enrichment pending". */
-export const ENQUIRY_PENDING_RESEARCH = ['Not started', 'Pending', 'Processing'] as const;
+/**
+ * Company research statuses that show a processed enquiry as "Enrichment pending": queued or running only. "Not
+ * started" is not pending (research is not automatic: nothing is waiting), so it shows as Processed.
+ */
+export const ENQUIRY_PENDING_RESEARCH = ['Pending', 'Processing'] as const;
 
 /** What the list shows as the processing status: the stored status, or "Enrichment pending". */
 export type EnquiryShownStatus = EnquiryStatus | 'Enrichment pending';
@@ -55,7 +58,7 @@ export interface EnquiryRow {
   /** ISO time. */
   submittedAt: string;
   status: EnquiryStatus;
-  /** "Enrichment pending" for a processed enquiry whose company's research has not finished (not started, queued, running). */
+  /** "Enrichment pending" for a processed enquiry whose company's research is queued or running. */
   shownStatus: EnquiryShownStatus;
   lead: { id: number; number: string } | null;
 }

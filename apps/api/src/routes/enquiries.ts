@@ -10,13 +10,14 @@ import { requireUser } from '../plugins/auth.js';
 import { NotFoundError, ValidationError, parseBody, parseQuery } from '../validate.js';
 import { addEnquiryLine, createEnquiryLead, lockEnquiry, step, type EnquiryLeadLink } from '../enquiries/intake.js';
 import { notifyUser } from '../leads/notify.js';
+import { canSeeLead } from '../leads/visibility.js';
 
 type Tx = Prisma.TransactionClient;
 
 const PENDING_RESEARCH = [...ENQUIRY_PENDING_RESEARCH];
 const PROCESSED: Prisma.ContactEnquiryWhereInput = { status: { startsWith: 'Processed' } };
 
-/** The Contact Enquiries tabs (spec §3). Enrichment pending = processed, and the company's research not finished. */
+/** The Contact Enquiries tabs (spec §3). Enrichment pending = processed, and the company's research queued or running. */
 const TABS: Record<EnquiryTab, Prisma.ContactEnquiryWhereInput> = {
   all: {},
   processed: {
@@ -176,11 +177,13 @@ export const enquiryRoutes: FastifyPluginAsync = async (app) => {
             reviewedById: user.id, reviewedAt,
           },
         });
-        return { id: enquiry.id, leadId: link.leadId, leadNumber: lead.number, status };
+        const visible = await canSeeLead(tx, user, link.leadId);
+        return { id: enquiry.id, leadId: link.leadId, leadNumber: lead.number, created: !link.existing, visible };
       });
       request.log.info({ enquiryId: result.id, leadId: result.leadId, userId: user.id }, 'enquiry review decided');
-      // The number too, for the screen's "Lead LD-… created from ENQ-…".
-      return { leadId: result.leadId, leadNumber: result.leadNumber };
+      // The number for the screen's toast ("Lead LD-… created from ENQ-…" or "ENQ-… added to lead LD-…"); the screen
+      // opens the lead only when the deciding user may see it (a lead owned by someone else may not be theirs to open).
+      return { leadId: result.leadId, leadNumber: result.leadNumber, created: result.created, visible: result.visible };
     } catch (err) {
       if (err instanceof Conflict) return reply.code(409).send({ error: err.code });
       throw err;

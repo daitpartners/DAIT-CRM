@@ -2288,5 +2288,8 @@
   "The company name matched more than one record and no domain was available. Choose the right company or create a new one; a lead is created only after you decide.": "El nombre de la empresa coincide con más de un registro y no había dominio. Elija la empresa correcta o cree una nueva; el lead solo se crea cuando usted decida.",
   "Link to company": "Vincular a la empresa",
   "Confirm and create lead": "Confirmar y crear lead",
-  "Lead {lead} created from {number}": "Lead {lead} creado a partir de {number}"
+  "Lead {lead} created from {number}": "Lead {lead} creado a partir de {number}",
+  "The company name or website matched one record. Confirm it or create a new company; a lead is created only after you decide.": "El nombre o el sitio web de la empresa coincide con un registro. Confírmelo o cree una empresa nueva; el lead solo se crea cuando usted decida.",
+  "No company could be matched automatically. Choose a company or create a new one; a lead is created only after you decide.": "No se pudo asociar ninguna empresa automáticamente. Elija una empresa o cree una nueva; el lead solo se crea cuando usted decida.",
+  "{number} added to lead {lead}": "{number} añadida al lead {lead}"
 }

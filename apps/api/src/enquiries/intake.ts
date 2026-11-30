@@ -84,10 +84,13 @@ async function createContact(tx: Tx, companyId: number, enquiry: ContactEnquiry)
   return contact;
 }
 
-/** A new company from the enquiry: name, website, the domain when no company holds it yet, country empty. */
+/**
+ * A new company from the enquiry: name, website, country empty, and its domain when no company holds it yet: the
+ * business-email domain first (the address is the stronger signal), else the typed website's (not a shared host).
+ */
 async function createCompany(tx: Tx, enquiry: ContactEnquiry): Promise<number> {
   const fromWebsite = domainOf(enquiry.website);
-  const wanted = (fromWebsite && !isSharedHost(fromWebsite) ? fromWebsite : null) ?? businessDomain(enquiry.email);
+  const wanted = businessDomain(enquiry.email) ?? (fromWebsite && !isSharedHost(fromWebsite) ? fromWebsite : null);
   const taken = wanted ? await tx.company.findUnique({ where: { domain: wanted }, select: { id: true } }) : null;
   const company = await tx.company.create({
     data: {
@@ -156,7 +159,12 @@ export async function createEnquiryLead(
   const made = await createLeadForPerson(tx, contact, { createdById: null, status: 'New' });
   const lead = await tx.lead.update({
     where: { id: made.id },
-    data: { leadSource: 'Website Contact Form', leadType: 'Lead', status: 'New', enquiryId: enquiry.id, createdById: null },
+    // Never the main lead's import batch: this lead came from the website, not an import (undoing that import must not
+    // touch it). Outreach language stays as createLeadForPerson set it (the main lead's; `en` at a new company).
+    data: {
+      leadSource: 'Website Contact Form', leadType: 'Lead', status: 'New', enquiryId: enquiry.id, createdById: null,
+      importBatch: null,
+    },
   });
   await audit(tx, { entityType: 'lead', entityId: lead.id, action: 'create', userId: null, after: lead });
   await addEnquiryLine(tx, lead.id, enquiry);
@@ -166,21 +174,29 @@ export async function createEnquiryLead(
 
 /**
  * Companies the enquiry may belong to (Needs review), ascending ids: the typed website's domain, the company name
- * (lower case, letters and digits only), or an active contact with the same normalised phone.
+ * (lower case, letters and digits only, or the shared company-name key `name_normalised`: accents folded, legal forms
+ * dropped, as createCompany and migration 21 store it), or an active contact with the same normalised phone. An empty
+ * key never matches.
  */
 export async function enquiryCandidates(tx: Tx, enquiry: ContactEnquiry): Promise<number[]> {
   const site = domainOf(enquiry.website);
   const domain = site && !isSharedHost(site) ? site : null;
   const name = nameKey(enquiry.companyName) || null;
+  const normalised = normaliseCompanyName(enquiry.companyName) || null;
   const phone = normalisePhone(enquiry.phone) || null;
   const rows = await tx.$queryRaw<{ id: number }[]>`
     SELECT id FROM companies
     WHERE domain = ${domain}::text
        OR regexp_replace(lower(name), '[^a-z0-9]', '', 'g') = ${name}::text
+       OR (${normalised}::text IS NOT NULL AND name_normalised <> '' AND name_normalised = ${normalised}::text)
        OR id IN (SELECT company_id FROM contacts WHERE is_active AND (phone_normalised = ${phone}::text OR mobile_normalised = ${phone}::text))
     ORDER BY id`;
   return rows.map((r) => r.id);
 }
+
+/** An error's kind for the log: the Prisma code, else the error's class name. Never its message. */
+const errorKind = (err: unknown): string =>
+  err instanceof Prisma.PrismaClientKnownRequestError ? err.code : (err as Error)?.name ?? 'Error';
 
 /** Notification text for everyone: "New website enquiry ENQ-… from <name> (<company>)" and what happened. */
 const baseText = (e: ContactEnquiry) => `New website enquiry ${e.number} from ${e.fullName} (${e.companyName})`;
@@ -196,13 +212,27 @@ async function notifyAll(tx: Tx, enquiry: ContactEnquiry, suffix: string, lead: 
   return users.length;
 }
 
-/** Matches, links or creates, notifies; one transaction under the enquiry's email lock. */
-async function processEnquiry(enquiry: ContactEnquiry): Promise<ReceivedEnquiry> {
-  return prisma.$transaction(async (tx) => {
-    const email = enquiry.email.toLowerCase();
-    const domain = await lockEnquiry(tx, email);
+/** True while the stored enquiry is as receiveEnquiry left it: Needs review, no lead, nobody has decided or marked it. */
+const untouched = (e: ContactEnquiry) =>
+  e.status === 'Needs review' && e.leadId === null && e.reviewedById === null && e.reviewedAt === null;
 
-    const trace = [...(enquiry.trace as unknown as EnquiryTraceStep[])];
+/**
+ * Matches, links or creates, notifies; one transaction under the enquiry's email lock. The row is locked and re-read
+ * first: when someone has already marked it spam or decided it (or another run processed it), nothing is written and
+ * nobody is notified; its current state is returned. Exported for tests (a stale snapshot).
+ */
+export async function processEnquiry(snapshot: ContactEnquiry): Promise<ReceivedEnquiry> {
+  return prisma.$transaction(async (tx) => {
+    const email = snapshot.email.toLowerCase();
+    const domain = await lockEnquiry(tx, email);
+    await tx.$queryRaw`SELECT id FROM contact_enquiries WHERE id = ${snapshot.id} FOR UPDATE`;
+    const enquiry = await tx.contactEnquiry.findUniqueOrThrow({ where: { id: snapshot.id } });
+    const trace0 = enquiry.trace as unknown as EnquiryTraceStep[];
+    if (!untouched(enquiry) || trace0.length !== (snapshot.trace as unknown as EnquiryTraceStep[]).length) {
+      return { id: enquiry.id, number: enquiry.number, status: enquiry.status as EnquiryStatus, leadId: enquiry.leadId };
+    }
+
+    const trace = [...trace0];
     let status: EnquiryStatus | null = null;
     let link: EnquiryLeadLink | null = null;
     let candidates: number[] = [];
@@ -291,12 +321,17 @@ export async function receiveEnquiry(input: EnquirySubmit, opts: { log?: Logger 
     });
     await audit(tx, { entityType: 'enquiry', entityId: row.id, action: 'create', userId: null, after: row });
     return row;
+  }).catch((err: unknown) => {
+    // Prisma's message (and its meta) can quote the submitted values: the error's kind only, and a plain error for the
+    // route's 500, so neither this log nor the request's error log carries personal data.
+    opts.log?.error({ reason: errorKind(err) }, 'enquiry store failed');
+    throw new Error('enquiry store failed');
   });
 
   try {
     return await processEnquiry(enquiry);
   } catch (err) {
-    const reason = err instanceof Prisma.PrismaClientKnownRequestError ? err.code : (err as Error)?.name ?? 'Error';
+    const reason = errorKind(err);
     // Ids and the error's kind only: never the submitted name, address or message.
     opts.log?.error({ enquiryId: enquiry.id, reason }, 'enquiry processing failed');
     await prisma.$transaction(async (tx) => {

@@ -42,7 +42,8 @@ const COMPANIES = {
 
 type Call = { url: string; method: string; body?: unknown };
 
-function stub(opts: { resolve?: Response; spam?: Response } = {}) {
+function stub(opts: { resolve?: Response; spam?: Response; rows?: EnquiryRow[]; detail?: Partial<EnquiryDetail> } = {}) {
+  const rows = opts.rows ?? ROWS;
   const calls: Call[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
@@ -51,16 +52,18 @@ function stub(opts: { resolve?: Response; spam?: Response } = {}) {
       const q = new URLSearchParams(url.split('?')[1]);
       const s = (q.get('s') ?? '').toLowerCase();
       const tab = q.get('tab') ?? 'all';
-      const items = ROWS.filter((r) => (tab === 'review' ? r.status === 'Needs review' : tab === 'spam' ? r.status === 'Spam' : true))
+      const items = rows.filter((r) => (tab === 'review' ? r.status === 'Needs review' : tab === 'spam' ? r.status === 'Spam' : true))
         .filter((r) => !s || [r.number, r.fullName, r.email, r.companyName].join(' ').toLowerCase().includes(s));
       return Response.json({ items, counts: COUNTS } satisfies EnquiryList);
     }
     const one = /^\/api\/enquiries\/(ENQ-\d+)$/.exec(url);
     if (one && method === 'GET') {
-      const r = ROWS.find((x) => x.number === one[1]);
-      return r ? Response.json(detail(r)) : Response.json({ error: 'not_found' }, { status: 404 });
+      const r = rows.find((x) => x.number === one[1]);
+      return r ? Response.json(detail(r, opts.detail)) : Response.json({ error: 'not_found' }, { status: 404 });
     }
-    if (url === '/api/enquiries/ENQ-0003/resolve') return opts.resolve ?? Response.json({ leadId: 77, leadNumber: 'LD-2077' });
+    if (url === '/api/enquiries/ENQ-0003/resolve') {
+      return opts.resolve ?? Response.json({ leadId: 77, leadNumber: 'LD-2077', created: true, visible: true });
+    }
     if (/\/spam$/.test(url)) return opts.spam ?? Response.json({ ok: true });
     if (url.startsWith('/api/companies')) return Response.json(COMPANIES);
     return Response.json({});
@@ -74,7 +77,7 @@ function Where() {
 }
 
 function show(path = '/enquiries') {
-  render(
+  return render(
     <QueryClientProvider client={makeClient()}>
       <ToastProvider>
         <ConfirmProvider>
@@ -173,6 +176,59 @@ describe('Contact Enquiries (prototype V.enquiries)', () => {
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/leads/77'));
     expect(screen.getByText('Lead LD-2077 created from ENQ-0003')).toBeInTheDocument();
     expect(calls.find((c) => c.url === '/api/enquiries/ENQ-0003/resolve')).toMatchObject({ method: 'POST', body: { companyId: 'new' } });
+  });
+
+  it('a new lead the decider may not see: the toast says it was created, and the enquiry stays open', async () => {
+    const u = userEvent.setup();
+    stub({ resolve: Response.json({ leadId: 77, leadNumber: 'LD-2077', created: true, visible: false }) });
+    show('/enquiries/ENQ-0003');
+    const card = (await screen.findByRole('heading', { name: 'Manual review required' })).closest('section')!;
+    await u.click(within(card).getByRole('button', { name: 'Confirm and create lead' }));
+    expect(await screen.findByText('Lead LD-2077 created from ENQ-0003')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/enquiries/ENQ-0003');
+    expect(screen.queryByText('Lead page')).toBeNull();
+  });
+
+  it('joined to an existing lead: the toast says the enquiry was added to it, and the lead opens when visible', async () => {
+    const u = userEvent.setup();
+    stub({ resolve: Response.json({ leadId: 41, leadNumber: 'LD-2041', created: false, visible: true }) });
+    show('/enquiries/ENQ-0003');
+    const card = (await screen.findByRole('heading', { name: 'Manual review required' })).closest('section')!;
+    await u.click(within(card).getByRole('button', { name: 'Confirm and create lead' }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/leads/41'));
+    expect(screen.getByText('ENQ-0003 added to lead LD-2041')).toBeInTheDocument();
+    expect(screen.queryByText('Lead LD-2041 created from ENQ-0003')).toBeNull();
+  });
+
+  it('review card copy: the prototype text with 2+ candidates, its own text with one or none', async () => {
+    const many = 'The company name matched more than one record and no domain was available. Choose the right company or create a new one; a lead is created only after you decide.';
+    const one = 'The company name or website matched one record. Confirm it or create a new company; a lead is created only after you decide.';
+    const none = 'No company could be matched automatically. Choose a company or create a new one; a lead is created only after you decide.';
+
+    stub();
+    const first = show('/enquiries/ENQ-0003');
+    expect(await screen.findByText(many)).toBeInTheDocument();
+    first.unmount();
+
+    stub({ detail: { candidates: [{ id: 7, number: 'CO-0007', name: 'Meyer Bauhaus GmbH' }] } });
+    const second = show('/enquiries/ENQ-0003');
+    expect(await screen.findByText(one)).toBeInTheDocument();
+    expect(screen.queryByText(many)).toBeNull();
+    second.unmount();
+
+    stub({ detail: { candidates: [] } });
+    show('/enquiries/ENQ-0003');
+    expect(await screen.findByText(none)).toBeInTheDocument();
+    expect(screen.queryByText(many)).toBeNull();
+  });
+
+  it('Lead column: a processed enquiry whose lead was deleted shows a dash, not Pending', async () => {
+    stub({ rows: [row({ number: 'ENQ-0005', lead: null })] });
+    show();
+    const tr = (await screen.findByRole('link', { name: 'ENQ-0005' })).closest('tr')!;
+    const cells = within(tr).getAllByRole('cell');
+    expect(cells.at(-1)).toHaveTextContent('—');
+    expect(within(tr).queryByText('Pending')).toBeNull();
   });
 
   it('a review someone else already decided says so', async () => {

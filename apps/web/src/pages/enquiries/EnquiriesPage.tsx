@@ -167,7 +167,8 @@ export function EnquiriesPage() {
                           {e.lead.number}
                         </Link>
                       ) : (
-                        <span className="dim">{e.status === 'Spam' ? '—' : t('Pending|enquiry lead')}</span>
+                        // Pending only while a person still has to decide; otherwise (spam, or a lead deleted later) none.
+                        <span className="dim">{e.status === 'Needs review' ? t('Pending|enquiry lead') : '—'}</span>
                       )}
                     </td>
                   </tr>
@@ -304,7 +305,7 @@ function EnquiryPanel({ enquiry: e }: { enquiry: EnquiryDetail }) {
 
 /**
  * Manual review (prototype): candidates first, then every company (searched as the user types), then "Create a new
- * company"; the lead is created only on "Confirm and create lead", which then opens it.
+ * company"; the lead is created only on "Confirm and create lead", which then opens it when the user may see it.
  */
 function ReviewCard({ enquiry: e }: { enquiry: EnquiryDetail }) {
   const t = useT();
@@ -331,9 +332,14 @@ function ReviewCard({ enquiry: e }: { enquiry: EnquiryDetail }) {
     resolve.mutate(
       { number: e.number, companyId: choice === 'new' ? 'new' : Number(choice) },
       {
-        onSuccess: ({ leadId, leadNumber }) => {
-          toast(t('Lead {lead} created from {number}', { lead: leadNumber, number: e.number }));
-          navigate(`/leads/${leadId}`);
+        onSuccess: ({ leadId, leadNumber, created, visible }) => {
+          toast(
+            created
+              ? t('Lead {lead} created from {number}', { lead: leadNumber, number: e.number })
+              : t('{number} added to lead {lead}', { lead: leadNumber, number: e.number }),
+          );
+          // A lead the user may not see (owned by someone else) would only open as "Not found": stay on the enquiry.
+          if (visible) navigate(`/leads/${leadId}`);
         },
         onError: (err) => toast(errorText(t, err instanceof ApiError ? err.code : 'unknown'), 'warn'),
       },
@@ -344,7 +350,11 @@ function ReviewCard({ enquiry: e }: { enquiry: EnquiryDetail }) {
     <section className="card enq-review">
       <h2>{t('Manual review required')}</h2>
       <div className="enq-review-text">
-        {t('The company name matched more than one record and no domain was available. Choose the right company or create a new one; a lead is created only after you decide.')}
+        {e.candidates.length > 1
+          ? t('The company name matched more than one record and no domain was available. Choose the right company or create a new one; a lead is created only after you decide.')
+          : e.candidates.length === 1
+            ? t('The company name or website matched one record. Confirm it or create a new company; a lead is created only after you decide.')
+            : t('No company could be matched automatically. Choose a company or create a new one; a lead is created only after you decide.')}
       </div>
       <Combobox id={`enq-review-${e.number}`} label={t('Link to company')} searchable options={options} value={choice} onChange={setChoice} onQuery={setQuery} />
       <div className="enq-actions">

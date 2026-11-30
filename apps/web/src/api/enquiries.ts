@@ -46,7 +46,7 @@ export function useResolveEnquiry() {
   const after = useAfterDecision();
   return useMutation({
     mutationFn: ({ number, companyId }: { number: string; companyId: number | 'new' }) =>
-      api<{ leadId: number; leadNumber: string }>(`/api/enquiries/${encodeURIComponent(number)}/resolve`, { method: 'POST', body: { companyId } }),
+      api<{ leadId: number; leadNumber: string; created: boolean; visible: boolean }>(`/api/enquiries/${encodeURIComponent(number)}/resolve`, { method: 'POST', body: { companyId } }),
     onSuccess: after,
   });
 }
