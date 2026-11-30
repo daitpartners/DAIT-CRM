@@ -577,7 +577,7 @@ describe('step 4: review and import', () => {
   it('update rows (Lead ID / Company ID): how many empty fields they fill, the values that differ, and Update when nothing is new', async () => {
     const fetchFn = renderReview(review({
       willImport: 0, newCompanies: 0, existingCompanies: 0, noContactRows: 0, unknownCountries: [],
-      skipped: { total: 0, alreadyInCrm: 0, notLead: 0, unticked: 0, other: 0 }, updates: { rows: 3, fields: 7, conflicts: 2, errors: 1 },
+      skipped: { total: 0, alreadyInCrm: 0, notLead: 0, unticked: 0, other: 0 }, updates: { rows: 3, fields: 7, conflicts: 2, errors: 1, newLeads: 0 },
     }));
     const note = await screen.findByText('3 rows will update 7 empty fields; 2 values differ (not changed — see Download rows to fix).');
     expect(note.closest('.note')).toHaveClass('warn');
@@ -589,10 +589,17 @@ describe('step 4: review and import', () => {
   });
 
   it('update rows with nothing different: an info note, one field in the singular', async () => {
-    renderReview(review({ noContactRows: 0, updates: { rows: 1, fields: 1, conflicts: 0, errors: 0 } }));
+    renderReview(review({ noContactRows: 0, updates: { rows: 1, fields: 1, conflicts: 0, errors: 0, newLeads: 0 } }));
     const note = await screen.findByText('1 row will update 1 empty field; no values differ from the CRM.');
     expect(note.closest('.note')).toHaveClass('info');
     expect(screen.getByRole('button', { name: 'Import 412 prospects' })).toBeInTheDocument();
+  });
+
+  it('update rows naming new people: their own line, not counted as values that differ', async () => {
+    renderReview(review({ noContactRows: 0, updates: { rows: 2, fields: 0, conflicts: 0, errors: 0, newLeads: 2 } }));
+    const note = await screen.findByText('2 rows will update 0 empty fields; no values differ from the CRM.');
+    expect(note.closest('.note')).toHaveClass('info');
+    expect(screen.getByText('2 rows name new people: each will be added with their own lead.')).toBeInTheDocument();
   });
 
   it('both boxes start unticked and neither choice is made; Import stays off (undecided rows not counted) until chosen', async () => {

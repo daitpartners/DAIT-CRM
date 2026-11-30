@@ -55,8 +55,11 @@ export type BatchDetail = {
   errorCount?: number;
   /** Why the import job gave up (a Failed batch): `importFailureText`. */
   importError?: string | null;
-  /** `updated` = rows that filled blanks of a lead / company already in the CRM; `conflicts` = values they did not apply. */
-  counts?: { imported: number; updated?: number; skipped: number; errors: number; conflicts?: number };
+  /**
+   * `updated` = rows that filled blanks of a lead / company already in the CRM; `conflicts` = values they did not apply;
+   * `newLeads` = new people they added with their own lead (not conflicts).
+   */
+  counts?: { imported: number; updated?: number; skipped: number; errors: number; conflicts?: number; newLeads?: number };
   files?: BatchFile[];
   /** The batch can be undone now (the screen also needs the user's `undo_imports`). */
   canUndo?: boolean;

@@ -266,6 +266,26 @@ async function editedExport(w: World): Promise<Buffer> {
 }
 
 describe('Import leads · update rows', () => {
+  it('a row naming a new person: counted as a new lead in step 4 and on the batch, not as a conflict', async () => {
+    const w = await world();
+    const ws = await sheetOf((await exportNow()).rawPayload);
+    const row = rowsByLead(ws).get(w.l1.number)!;
+    row.getCell(colOf('contactName')).value = 'Maria Lopez';
+    row.getCell(colOf('email')).value = 'maria@acme.test';
+    const batch = await stage(Buffer.from(await ws.workbook.xlsx.writeBuffer()));
+
+    const review = await get(`/api/imports/batches/${batch.id}/review?acceptHigh=0&noContactRows=import`);
+    expect(review.statusCode, review.body).toBe(200);
+    expect(review.json().updates).toMatchObject({ conflicts: 0, newLeads: 1 });
+
+    const res = await post(`/api/imports/batches/${batch.id}/import`, { acceptHigh: false, noContactRows: 'import', notify: false });
+    expect(res.statusCode, res.body).toBe(202);
+    expect(await runJob()).toBe(true);
+    expect(await prisma.lead.count({ where: { contact: { businessEmail: 'maria@acme.test' } } })).toBe(1);
+    const detail = (await get(`/api/imports/batches/${batch.id}`)).json();
+    expect(detail.counts).toMatchObject({ conflicts: 0, newLeads: 1 });
+  });
+
   it('stages update rows, counts them in step 4, fills blanks only, reports conflicts, creates new rows normally', async () => {
     const w = await world();
     const batch = await stage(await editedExport(w));
@@ -286,7 +306,7 @@ describe('Import leads · update rows', () => {
     const review = await get(`/api/imports/batches/${batch.id}/review?acceptHigh=0&noContactRows=import`);
     expect(review.statusCode, review.body).toBe(200);
     // l1: website, city, designation, notes (4); l2: contact + designation (2); the hidden lead: nothing changed.
-    expect(review.json()).toMatchObject({ willImport: 1, updates: { rows: 3, fields: 6, conflicts: 2, errors: 2 } });
+    expect(review.json()).toMatchObject({ willImport: 1, updates: { rows: 3, fields: 6, conflicts: 2, errors: 2, newLeads: 0 } });
 
     const before = await prisma.lead.findUniqueOrThrow({ where: { id: w.l1.id } });
     const res = await post(`/api/imports/batches/${batch.id}/import`, { acceptHigh: false, noContactRows: 'import', notify: false });
@@ -323,7 +343,7 @@ describe('Import leads · update rows', () => {
     expect(await prisma.lead.count({ where: { companyName: 'Ghost Co' } })).toBe(0);
 
     const detail = (await get(`/api/imports/batches/${batch.id}`)).json();
-    expect(detail).toMatchObject({ status: 'Imported', counts: { imported: 1, updated: 3, errors: 2, skipped: 0, conflicts: 2 } });
+    expect(detail).toMatchObject({ status: 'Imported', counts: { imported: 1, updated: 3, errors: 2, skipped: 0, conflicts: 2, newLeads: 0 } });
     const list2 = (await get('/api/imports/batches')).json();
     expect(list2.items[0]).toMatchObject({ importedCount: 1, updatedCount: 3 });
 

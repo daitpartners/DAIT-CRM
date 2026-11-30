@@ -325,9 +325,10 @@ export type ReviewSummary = {
   unknownCountries: { value: string; count: number }[];
   /**
    * Update rows (Lead ID / Company ID): `rows` that will fill `fields` empty fields, `conflicts` values that differ from
-   * the CRM (not changed: listed in the rows-to-fix download), `errors` rows whose id is unknown, not visible or mismatched.
+   * the CRM (not changed: listed in the rows-to-fix download), `errors` rows whose id is unknown, not visible or mismatched,
+   * `newLeads` rows naming a new person who gets their own lead (`new_lead`; not counted in `conflicts`).
    */
-  updates: { rows: number; fields: number; conflicts: number; errors: number };
+  updates: { rows: number; fields: number; conflicts: number; errors: number; newLeads: number };
 };
 
 /**

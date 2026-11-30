@@ -27,7 +27,8 @@ export function updateButtonText(t: TFn, n: number): string {
 
 /**
  * Update rows (Lead ID / Company ID) in step 4: "3 rows will update 7 empty fields; 2 values differ (not changed — see
- * Download rows to fix)", and the rows whose id cannot be used. Empty when there are none.
+ * Download rows to fix)", the rows naming a new person (added with their own lead, not a conflict), and the rows whose
+ * id cannot be used. Empty when there are none.
  */
 export function updatesText(t: TFn, u: ReviewView['updates']): string[] {
   if (!u) return [];
@@ -40,6 +41,11 @@ export function updatesText(t: TFn, u: ReviewView['updates']): string[] {
       : u.conflicts === 1 ? t('1 value differs (not changed — see Download rows to fix)')
         : t('{n} values differ (not changed — see Download rows to fix)', { n: u.conflicts });
     out.push(`${rows}; ${differ}.`);
+  }
+  if (u.newLeads > 0) {
+    out.push(u.newLeads === 1
+      ? t('1 row names a new person: they will be added with their own lead.')
+      : t('{n} rows name new people: each will be added with their own lead.', { n: u.newLeads }));
   }
   if (u.errors > 0) {
     out.push(u.errors === 1

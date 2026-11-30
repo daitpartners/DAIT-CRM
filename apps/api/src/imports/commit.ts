@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import type { Company, Contact, ImportBatch, ImportRow, Prisma, User } from '@prisma/client';
 import {
   IMPORT_LEAD_SOURCE, importColumnLabel, importEngineText, isUpdateErrorCode, normalisePhone, researchFieldLabel, roleLabel,
-  type ImportCommit, type ImportFailure, type ImportField, type LeadType, type ResearchEngine, type ResearchValue, type ReviewSummary, type RowFields,
+  type ImportCommit, type ImportFailure, type ImportField, type LeadType, type ResearchEngine, type ResearchValue, type ReviewSummary, type RowFields, type UpdateConflict,
 } from '@dait-crm/shared';
 import { prisma } from '../db.js';
 import { enqueue, STALE_AFTER_MS } from '../jobs/queue.js';
@@ -127,7 +127,10 @@ export async function reviewBatch(
     const viewer = user ?? (batch.createdById ? await activeUser(prisma, batch.createdById) : null);
     const previews = await previewUpdates(prisma, viewer, updating.map((i) => rows[i]!.fields as RowFields), known);
     summary.updates.fields = previews.reduce((n, p) => n + (p?.fields ?? 0), 0);
-    summary.updates.conflicts = previews.reduce((n, p) => n + (p?.conflicts.length ?? 0), 0);
+    // A new person with their own lead is counted on its own line, not as a conflict.
+    const newLead = (c: UpdateConflict) => c.reason === 'new_lead';
+    summary.updates.conflicts = previews.reduce((n, p) => n + (p?.conflicts.filter((c) => !newLead(c)).length ?? 0), 0);
+    summary.updates.newLeads = previews.reduce((n, p) => n + (p?.conflicts.filter(newLead).length ?? 0), 0);
   }
   return { batch, summary };
 }

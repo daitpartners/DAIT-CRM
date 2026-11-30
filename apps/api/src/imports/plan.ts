@@ -131,6 +131,6 @@ export function summarisePlan(plans: readonly RowPlan[]): ReviewSummary {
     noContactRows: plans.filter((p) => p.noContact && (p.action === 'import' || p.reason === 'no_contact_left_out')).length,
     researchOnlyCountry: skips.filter((p) => p.researchOnlyCountry).length,
     unknownCountries: [...unknown.values()].sort((a, b) => b.count - a.count || a.value.localeCompare(b.value)),
-    updates: { rows: plans.filter((p) => p.action === 'update').length, fields: 0, conflicts: 0, errors: errors.length },
+    updates: { rows: plans.filter((p) => p.action === 'update').length, fields: 0, conflicts: 0, errors: errors.length, newLeads: 0 },
   };
 }

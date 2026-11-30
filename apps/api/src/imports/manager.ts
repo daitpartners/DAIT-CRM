@@ -116,10 +116,13 @@ export async function batchDetail(id: number) {
   if (!b) throw new NotFoundError();
   const byOutcome = await prisma.importRow.groupBy({ by: ['outcome'], where: { batchId: id }, _count: { _all: true } });
   const n = (o: string) => byOutcome.find((g) => g.outcome === o)?._count._all ?? 0;
-  // The values update rows did not apply (they differ from the CRM): listed in the rows-to-fix download.
-  const [{ conflicts }] = await prisma.$queryRaw<{ conflicts: number }[]>`
-    SELECT COALESCE(SUM(jsonb_array_length(changes->'conflicts')), 0)::int AS conflicts
-    FROM import_rows WHERE batch_id = ${id} AND outcome = 'Updated' AND jsonb_typeof(changes->'conflicts') = 'array'`;
+  // The values update rows did not apply (they differ from the CRM): listed in the rows-to-fix download. A new person the
+  // row added with their own lead (`new_lead`) is counted in `newLeads`, not as a conflict.
+  const [{ conflicts, newLeads }] = await prisma.$queryRaw<{ conflicts: number; newLeads: number }[]>`
+    SELECT COUNT(*) FILTER (WHERE c->>'reason' IS DISTINCT FROM 'new_lead')::int AS conflicts,
+           COUNT(*) FILTER (WHERE c->>'reason' = 'new_lead')::int AS "newLeads"
+    FROM import_rows r, jsonb_array_elements(r.changes->'conflicts') c
+    WHERE r.batch_id = ${id} AND r.outcome = 'Updated' AND jsonb_typeof(r.changes->'conflicts') = 'array'`;
   return {
     id: b.id, number: b.number, status: b.status, language: b.language, leadType: b.leadType, createdAt: b.createdAt,
     by: b.createdBy?.name ?? null, importedAt: b.importedAt, importedBy: b.importedBy?.name ?? null,
@@ -128,7 +131,7 @@ export async function batchDetail(id: number) {
     existingCompanyCount: b.existingCompanyCount, skippedCount: b.skippedCount, errorCount: b.errorCount,
     research: researchOf(b), researchEngine: b.researchEngine, importError: b.importError,
     options: b.options as Partial<ImportCommit>,
-    counts: { imported: n('Imported'), updated: n('Updated'), skipped: n('Skipped'), errors: n('Error'), conflicts: conflicts ?? 0 },
+    counts: { imported: n('Imported'), updated: n('Updated'), skipped: n('Skipped'), errors: n('Error'), conflicts: conflicts ?? 0, newLeads: newLeads ?? 0 },
     files: b.files.map(({ meta, ...f }) => ({ ...f, rows: (meta as { rows?: number } | null)?.rows ?? null })),
     canUndo: await canUndo(b),
   };

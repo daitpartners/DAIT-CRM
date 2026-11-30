@@ -153,6 +153,11 @@ function BatchActions({ b }: { b: BatchDetail }) {
             : b.counts.conflicts
               ? t('Conflicts: {n} values were not applied (they differ from the CRM or cannot be used; see Download rows to fix).', { n: b.counts.conflicts })
               : t('Conflicts: none.')}
+          {b.counts.newLeads
+            ? ` ${b.counts.newLeads === 1
+              ? t('New people: 1 added with their own lead.')
+              : t('New people: {n} added with their own lead.', { n: b.counts.newLeads })}`
+            : null}
         </div>
       ) : null}
       {canUndo ? (
