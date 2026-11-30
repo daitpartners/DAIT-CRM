@@ -64,11 +64,16 @@ in the git history).
 | Web-mail release 2 | Microsoft 365-style Email screen; Delete, Archive, Move, Flag, Read change Outlook too; Reply all, Forward, attachments, lead panel | `70ec558` (live 27 Nov; backup `dait_crm-pre-web-mail-r2.dump`) |
 | Web-mail release 3 | Inline reply, full-page New message, drafts in Outlook, signature, Schedule send, Undo send, follow-up box after Send | `e83f6ea` (live 28 Nov; owner's live check pending) |
 
-## Ready, not deployed: website enquiries (release 1D, branch `website-enquiries`)
+## Live: website enquiries (release 1D, `4ba319f`, since 30 Nov 2026)
 
-Design: `docs/superpowers/specs/2026-11-30-website-enquiries-design.md` (your decisions of 30 Nov 2026). Built and
-checked on the developer's machine on 30 Nov 2026; **not deployed**. It goes live only when you say "deploy"; the steps,
-the test submission and the rollback are in `docs/DEPLOYMENT.md`, "Website enquiries: deploy runbook".
+Design: `docs/superpowers/specs/2026-11-30-website-enquiries-design.md` (your decisions of 30 Nov 2026). Live on
+30 Nov 2026: CRM `4ba319f` (backup `dait_crm-pre-website-enquiries.dump`; migrations 30 and 31 applied), the shared key
+set in the CRM `.env` and `dait-config/crm.php`, the endpoint checked (wrong key 403, proxied request with the right key
+403), and the website synced (backup `/root/public_html-backup-pre-website-enquiries-2026-11-30-1036.tar.gz`; original
+source files also in `~/Documents/DAIT-Partners/website-backup-2026-11-30-pre-enquiries` on the Mac). **Still to do
+(you):** add a text contact property named `company` in Mailjet → Contacts → Contact properties (it is missing; until
+then the Mailjet list step may fail, while the CRM and the email still work), then send one test from the Contact page
+and one from the pop-up (runbook step 5 in `docs/DEPLOYMENT.md`, "Website enquiries: deploy runbook").
 
 **What changes:**
 - **Both Contact Us forms on daitpartners.com** (the Contact page form and the "Ask about this" pop-up) now have exactly
@@ -364,7 +369,7 @@ migration (`docs/MIGRATIONS.md`).
 ## Parked by the owner
 
 - ~~1D public contact form + Enquiries~~: taken up on 30 Nov 2026 as "website enquiries" (the website's own forms post
-  to the CRM through `contact.php`); see "Ready, not deployed: website enquiries" above.
+  to the CRM through `contact.php`); see "Live: website enquiries" above.
 
 ## Kept by design (differences from the prototype you accepted)
 
