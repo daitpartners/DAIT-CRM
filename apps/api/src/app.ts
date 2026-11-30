@@ -34,6 +34,7 @@ import { quotationRoutes } from './routes/quotations.js';
 import { projectRoutes } from './routes/projects.js';
 import { settingsRoutes } from './routes/settings.js';
 import { researchRoutes } from './routes/research.js';
+import { publicEnquiryRoutes } from './routes/publicEnquiries.js';
 import { NotFoundError, ValidationError } from './validate.js';
 import { MailAccessError } from './mail/access.js';
 import { MailChangeError } from './mail/changes.js';
@@ -190,5 +191,6 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(dashboardRoutes, { prefix: '/api' });
   await app.register(importRoutes, { prefix: '/api' });
   await app.register(importBatchRoutes, { prefix: '/api' });
+  await app.register(publicEnquiryRoutes, { prefix: '/api' });
   return app;
 }

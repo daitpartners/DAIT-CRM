@@ -30,6 +30,7 @@ Never write a real value into the repository, a ticket or a chat.
 | `CLAUDE_BIN` | Optional | `/root/.local/bin/claude` | Path of the server's existing Claude Code CLI (2.1.311 on 23 Nov 2026). The CRM never installs or updates it; it must be executable by `daitcrm`. | Live |
 | `CLAUDE_MODEL` | Optional | `sonnet` | Claude Code model alias passed as `--model`; recorded on each run's engine line. | Live |
 | `GOOGLE_PLACES_API_KEY` | Optional | none | Google Places API (New) key. With it, the Administrator switch on and a monthly call cap above 0, research also calls Place Details. Not set on live (paid; owner's choice). | Live (not set) |
+| `WEBSITE_ENQUIRY_KEY` | Optional | none (endpoint off) | Shared key for `POST /api/public/enquiries`, the daitpartners.com Contact Us forms' server-to-server post (`apps/api/src/routes/publicEnquiries.ts`). Unset = the endpoint answers 404. Accepted only from loopback without `X-Forwarded-For` and with this value in `X-Enquiry-Key` (constant-time compare). Generate on the server with `openssl rand -hex 32`; the same value goes in `/home/daitpartners.com/dait-config/crm.php`. Changing it needs both sides changed together. | Live |
 | `SEED_SAMPLE_USERS` | Test only | off | `1` makes the seed (run by `release.sh` on every deploy) create sample users, companies, contacts and locations. **Never on live.** | Test only |
 
 ## Set by PM2 (`deploy/ecosystem.config.cjs`), not by hand
