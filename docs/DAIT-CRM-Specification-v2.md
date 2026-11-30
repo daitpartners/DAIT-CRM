@@ -33,7 +33,7 @@ Two decisions change the premise of the whole document:
 | 3 | Design and branding | Built |
 | 4 | Lead Management | Built (releases 1C, outreach language, leads exact-match) |
 | 5 | Company Management | Built (1B; AI fields filled by release 4) |
-| 6 | Website Contact Us form | **Not built — release 1D parked by the owner** |
+| 6 | Website Contact Us form | Built as designed on 30 Nov 2026 (release 1D "website enquiries", not yet deployed): the website's own forms post via contact.php to the CRM, Mailjet email kept |
 | 7 | Email | Built differently (Microsoft 365 only, polling sync, private mail, Mailer added) — releases 2A, 2B-1, 2B-2, 2C |
 | 8 | Calendar | Built differently (calls and meetings are tasks; read-only private Outlook copy) — release 3C |
 | 9 | Quotations | Built (3A); no price list |
@@ -41,7 +41,7 @@ Two decisions change the premise of the whole document:
 | 10 | Database | Built differently: see `docs/data-model.md` |
 | 11 | Duplicate detection | Built (1B), tightened |
 | 12 | Data sources and AI enrichment | Built differently: website reader + Claude Code; Places built but off; Apollo, Ollama not built — release 4 |
-| 13 | User interface | Built (no Contact Enquiries screen; Mailer, Projects, Contacts added) |
+| 13 | User interface | Built (Mailer, Projects, Contacts added; Contact Enquiries with release 1D, not yet deployed) |
 | 14 | Permissions and security | Built |
 | 15 | Preserve existing functionality | Void (fresh build) |
 | 16–17 | Development instructions and rules | Superseded by the fresh-build design and the per-release designs; handover in `docs/DEPLOYMENT.md`, `docs/MIGRATIONS.md`, `docs/ENVIRONMENT.md` |
@@ -215,13 +215,23 @@ Submission workflow (server side, synchronous part must return within ~1 s):
 Spam protection: honeypot field, per-IP rate limiting, server-issued form token, optional CAPTCHA. The public site calls one
 public endpoint only; it never receives CRM API keys or database access.
 
-> **Not built.** Release 1D (public form, `contact_enquiries`, Enquiries screen with the Needs-review queue) is **parked
-> by the owner** ("keep contact in pending, i will decide lateron", 22 Nov 2026). daitpartners.com/contact keeps its own
-> form (contact.php → Mailjet). The design for when it is picked up is in `2026-11-21-dait-crm-fresh-build-design.md` §5
-> (form served at crm.daitpartners.com/contact, `POST /api/public/enquiries`, company auto-linked only on an exact
-> business-email domain, everything else to Needs review). Ready in the code: the CSRF guard already exempts
-> `/api/public/` and `leads.enquiry_id` exists as a plain column. The Reports page's "Enquiry conversion" card shows 0s
-> until then.
+> **Built as designed on 30 Nov 2026** (release 1D "website enquiries", branch `website-enquiries`; **not yet
+> deployed**, goes live on the owner's "deploy": `docs/DEPLOYMENT.md`, "Website enquiries: deploy runbook"). Design:
+> `docs/superpowers/specs/2026-11-30-website-enquiries-design.md`. Differences from the text above, decided by the owner:
+> - **The form is the website's own**, not served by the CRM: both daitpartners.com forms (the Contact page form and the
+>   "Ask about this" pop-up) have exactly the six fields, the consent tick box and a honeypot, and post to the site's
+>   `contact.php`. It keeps the honeypot and its per-IP rate limit (no form token, no CAPTCHA) and then runs three
+>   independent legs: the Mailjet contact list, the CRM, and the **Mailjet email, kept** (every submission reaches the
+>   team's inbox and the CRM at the same time). The visitor is told it worked when any leg worked.
+> - The CRM leg is a server-to-server `POST /api/public/enquiries` on the same machine (loopback only, shared key
+>   `WEBSITE_ENQUIRY_KEY`, 5 s timeout); the browser never talks to the CRM.
+> - Matching follows one lead per person: a known person with a lead gets a timeline line on that lead (no new lead);
+>   a known company (business-email domain, free-mail never) gets a new contact and their own lead; an uncertain match
+>   (website domain, company name or phone) goes to **Needs review**; nothing matched creates company, contact and lead.
+> - No allocation rule and no follow-up task: the lead takes the owner of its company's main lead, otherwise it is
+>   unassigned; every active user is notified. No country or language on website leads.
+> - `contact_enquiries` is immutable by a database trigger. The Contact Enquiries screen (All · Processed · Enrichment
+>   pending · Needs review · Spam) follows the prototype; the Reports "Enquiry conversion" card reads from it.
 
 ## 7. Module 4 — Email Management
 
@@ -381,7 +391,8 @@ Quotation 1–n Revisions 1–n Lines. Use the existing ID strategy; add foreign
 
 > **As built:** see `docs/data-model.md` (column level, matches `prisma/schema.prisma`) and `docs/MIGRATIONS.md`.
 > Differences from the table above: `enrichment_history` is `enrichment_runs` + `enrichment_suggestions`;
-> `contact_enquiries`, `calendar_event_attendees`, `calendar_connections` and `price_list_items` do not exist; added
+> `calendar_event_attendees`, `calendar_connections` and `price_list_items` do not exist (`contact_enquiries` comes with
+> release 1D, not yet deployed); added
 > `users`, `sessions`, `jobs`, `notifications`, `email_campaigns`, `email_campaign_recipients`, `project_stakeholders`,
 > `company_settings`, `enrichment_settings`; the audit table is `audit_logs`. Integer ids; `LD-` and `CO-` numbers from
 > sequences, `Q-` and `PRJ-` numbers from per-year / global counters under an advisory lock.
@@ -450,9 +461,10 @@ quotation layouts exist per language; the public Contact Us form reads the visit
 Adding a language means adding a resource file, no code changes.
 
 > **As built:** sidebar Dashboard · Leads · Companies · **Contacts** · Email · **Mailer** · Calendar · Quotations ·
-> **Projects** · Tasks · Notifications · Reports · Settings. There is **no Contact Enquiries** screen (1D parked).
+> **Projects** · Tasks · Notifications · Reports · Settings. **Contact Enquiries** (after Contacts) comes with release 1D,
+> built 30 Nov 2026 and not yet deployed.
 > Email and Mailer show only to users with the email right. Reports is the prototype's view only (Leads by source,
-> Enquiry conversion at 0 until 1D; `2026-11-22-reports-design.md`). The Calendar opens on the month view (the spec said week), as the
+> Enquiry conversion at 0 until 1D is deployed; `2026-11-22-reports-design.md`). The Calendar opens on the month view (the spec said week), as the
 > prototype. Combobox rule and the three languages are built: `apps/web/src/locales/en.json`, `es.json`, `fr.json`
 > keyed by English phrase, lookup labels with `label_es` / `label_fr`; a translation check runs in CI. Templates carry a
 > language; the quotation PDF wording follows the quotation owner's language. Deliberate screen differences from the

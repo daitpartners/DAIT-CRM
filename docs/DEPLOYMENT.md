@@ -816,6 +816,123 @@ them, stay after a rollback: `caf3ba3` shows them as ordinary leads. To undo the
 `dait_crm-pre-lead-per-person.dump` (see "Restoring"). That loses everything written since the backup (new mail links,
 edits, tasks), so ask the owner first.
 
+## Website enquiries: deploy runbook
+
+Only after the owner says "deploy". This release (branch `website-enquiries`, release 1D) has two sides that go out
+together: the CRM (public intake endpoint `POST /api/public/enquiries`, the `contact_enquiries` table, the Contact
+Enquiries screen, notifications) and the daitpartners.com website (both Contact Us forms changed to the CRM's fields,
+and `contact.php` passing every submission to the CRM as well as to Mailjet). **The CRM goes first**: the new
+`contact.php` skips (and logs) the CRM leg while the key file is missing, and gets 404 while the CRM has no key, so
+nothing is lost in between, but enquiries only reach the CRM once both sides are done.
+
+The shared key is generated on the server and never leaves it. It sits in two places: `WEBSITE_ENQUIRY_KEY` in the
+CRM's `.env` (`/home/daitcrm/live/shared/.env`) and `/home/daitpartners.com/dait-config/crm.php` (outside the web root,
+next to `mailjet.php`). Both must hold the same value.
+
+1. **Put the key in both places** (as root on the server). Stop if the CRM `.env` already has a
+   `WEBSITE_ENQUIRY_KEY` line or `crm.php` already exists, and ask:
+
+   ```
+   ! ssh root@88.222.213.73
+   grep -c '^WEBSITE_ENQUIRY_KEY=' /home/daitcrm/live/shared/.env; ls -l /home/daitpartners.com/dait-config/
+   KEY=$(openssl rand -hex 32)
+   [ -n "$(tail -c1 /home/daitcrm/live/shared/.env)" ] && echo >> /home/daitcrm/live/shared/.env
+   printf 'WEBSITE_ENQUIRY_KEY=%s\n' "$KEY" >> /home/daitcrm/live/shared/.env
+   printf "<?php\nreturn ['url' => 'http://127.0.0.1:3090/api/public/enquiries', 'key' => '%s'];\n" "$KEY" > /home/daitpartners.com/dait-config/crm.php
+   unset KEY
+   chown daitp5393:"$(stat -c %G /home/daitpartners.com/dait-config/mailjet.php)" /home/daitpartners.com/dait-config/crm.php
+   chmod 640 /home/daitpartners.com/dait-config/crm.php
+   ls -l /home/daitcrm/live/shared/.env /home/daitpartners.com/dait-config/
+   ```
+
+   The `grep -c` must print `0` before the change. Afterwards `.env` keeps its owner and mode (appending as root does
+   not change them), and `crm.php` is owned by `daitp5393` (group as `mailjet.php`), mode `-rw-r-----`. The template
+   is `deploy/crm-config.example.php` in the website folder. The running CRM does not read the new line until it is
+   reloaded, which step 2 does; the live website does not read `crm.php` until step 4.
+
+2. **Deploy the CRM** with "Deploying a release to live", plus:
+   - Step 1's backup is named `dait_crm-pre-website-enquiries.dump`.
+   - After step 3 (as `daitcrm` in `~/build/<sha>`, read only), `migrate status` must list exactly the two website
+     enquiries migrations as not yet applied, `20261230100000_contact_enquiries` and
+     `20261230110000_enquiry_reviewed_by_fk` (they add the `contact_enquiries` table and its foreign keys; nothing is
+     dropped). Anything else means stop and ask:
+
+     ```
+     node --env-file=$HOME/live/shared/.env node_modules/prisma/build/index.js migrate status --schema prisma/schema.prisma
+     ```
+
+   - Step 4's `release.sh install live` reloads PM2 with `--update-env`, so the API starts with the new key.
+   - After step 5, check that the endpoint is on and refuses a wrong key (as root on the server; this creates nothing):
+
+     ```
+     curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3090/api/public/enquiries -H 'Content-Type: application/json' -H 'X-Enquiry-Key: wrong' -d '{}'
+     ```
+
+     It must print `403`. `404` means the API has no key: check the `.env` line and reload
+     (`sudo -iu daitcrm pm2 startOrReload ~/live/current/deploy/ecosystem.config.cjs --only crm-live,crm-live-worker --update-env`).
+     From outside (`https://crm.daitpartners.com/api/public/enquiries`) every POST gets `403`, even with the right key:
+     only the website's own server, straight to `127.0.0.1:3090`, is accepted.
+
+3. **Mailjet contact property** (owner or whoever holds the Mailjet login): the list leg now stores the properties
+   `full_name`, `phone` and `company`. In Mailjet → Contacts → Contact properties, make sure a text property named
+   `company` exists (add it if not). Without it Mailjet may refuse the list leg; the CRM and email legs still run, so
+   enquiries are not lost, but the error log shows `Mailjet list leg failed: HTTP 400`.
+
+4. **Deploy the website** (from the Mac, in `/Users/mac/Documents/DAIT-Partners/DAIT-Partners-V1`):
+
+   ```
+   ! cd /Users/mac/Documents/DAIT-Partners/DAIT-Partners-V1 && node build.mjs
+   ! ssh root@88.222.213.73 'cd /home/daitpartners.com && tar czf /root/public_html-backup-pre-website-enquiries-$(date +%F-%H%M).tar.gz public_html && ls -l /root/public_html-backup-pre-website-enquiries-*'
+   ! rsync -az --delete --exclude dait-config --exclude Client dist/ root@88.222.213.73:/home/daitpartners.com/public_html/
+   ! ssh root@88.222.213.73 'chown -R daitp5393:nobody /home/daitpartners.com/public_html; find /home/daitpartners.com/public_html -type f -exec chmod 644 {} +; find /home/daitpartners.com/public_html -mindepth 1 -type d -exec chmod 755 {} +; chmod 750 /home/daitpartners.com/public_html'
+   ```
+
+   `node build.mjs` must end with `Built … pages into dist/`. The backup tar must not be tiny. `--exclude Client` is
+   required: `--delete` would otherwise wipe `/Client/` (client files that are not part of the build). Ownership must
+   be put back after every rsync (rsync runs as root; OpenLiteSpeed needs `daitp5393:nobody`). Changed files:
+   `contact/index.html`, `contact.php`, `assets/js/site.js`, `assets/js/contact.js`, `assets/css/site.css`,
+   `assets/css/contact.css`; every page's asset version changes, so browsers fetch the new scripts. If Cloudflare
+   still serves an old `/contact/` page, purge that URL.
+
+5. **One real test submission** (owner, or with the owner's agreement): open `https://daitpartners.com/contact/`, fill
+   in the form with a real address you can read (Full name, Business email, Company name, Requirement / message, tick
+   the consent box), send it, and check:
+   - the page says "Thanks, your brief is in. We will reply within one business day.";
+   - **CRM → Contact Enquiries** lists it as the newest `ENQ-…` with its lead (Processed) or as Needs review, and
+     every active user got the notification "New website enquiry ENQ-… from <name> (<company>)";
+   - the email "New enquiry from <name> (<company>)" arrived at the `to_email` addresses of `mailjet.php`, its table
+     listing Full name, Business email, Phone number, Company name, Company website and Source page, then the message;
+     Reply goes to the visitor;
+   - Mailjet → Contacts → Website Enquiries has the address.
+
+   Then open the "Ask about this" pop-up on the home page (it hides for 30 days on a browser that has sent it once, so
+   use a private window) and send a second test; its Source page is `/`. Mark both test enquiries **Spam** in the CRM
+   if they should not count (that changes only their status), and delete the test leads if wanted. If the CRM shows
+   nothing, read the site's PHP error log: `contact.php: CRM leg failed: HTTP 403` means the two keys differ,
+   `HTTP 404` means the CRM has no key, `HTTP 0` means the CRM did not answer within 5 s, `CRM leg skipped: no CRM
+   config` means `crm.php` is missing or unreadable by `daitp5393`. Log lines carry status codes only, never the
+   visitor's details.
+
+### Rollback
+
+- **Website:** put the previous files back from the step 4 tar (the release adds no files, so extracting over the
+  folder restores every changed one), then ownership:
+
+  ```
+  ! ssh root@88.222.213.73 'tar xzf /root/public_html-backup-pre-website-enquiries-<date-time>.tar.gz -C /home/daitpartners.com && chown -R daitp5393:nobody /home/daitpartners.com/public_html'
+  ```
+
+  The old forms then post the old fields to the old `contact.php` (Mailjet only, as before); `crm.php` is ignored and
+  can stay.
+- **CRM only, website kept:** to stop enquiries reaching the CRM without touching the website, remove the
+  `WEBSITE_ENQUIRY_KEY` line from `/home/daitcrm/live/shared/.env` and reload PM2 (command in step 2): the endpoint
+  answers 404, `contact.php` logs `CRM leg failed: HTTP 404`, and visitors still get the Mailjet email and list legs.
+  Or delete `crm.php` (the CRM leg is skipped and logged).
+- **CRM release:** "Rolling back" as usual (back to the previous release folder). Migrations 30 and 31 stay; they only
+  add the `contact_enquiries` table, which the previous release does not read. The new `contact.php` then gets 404
+  from the old release (it has no endpoint) and carries on with Mailjet. Enquiries already stored stay in the table.
+  Keep `dait_crm-pre-website-enquiries.dump`.
+
 ## One-time steps after a release
 
 All of these have already been run on live, except those marked "not yet run"; they are kept for reference and for a rebuild.

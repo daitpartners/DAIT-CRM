@@ -64,6 +64,31 @@ in the git history).
 | Web-mail release 2 | Microsoft 365-style Email screen; Delete, Archive, Move, Flag, Read change Outlook too; Reply all, Forward, attachments, lead panel | `70ec558` (live 27 Nov; backup `dait_crm-pre-web-mail-r2.dump`) |
 | Web-mail release 3 | Inline reply, full-page New message, drafts in Outlook, signature, Schedule send, Undo send, follow-up box after Send | `e83f6ea` (live 28 Nov; owner's live check pending) |
 
+## Ready, not deployed: website enquiries (release 1D, branch `website-enquiries`)
+
+Design: `docs/superpowers/specs/2026-11-30-website-enquiries-design.md` (your decisions of 30 Nov 2026). Built and
+checked on the developer's machine on 30 Nov 2026; **not deployed**. It goes live only when you say "deploy"; the steps,
+the test submission and the rollback are in `docs/DEPLOYMENT.md`, "Website enquiries: deploy runbook".
+
+**What changes:**
+- **Both Contact Us forms on daitpartners.com** (the Contact page form and the "Ask about this" pop-up) now have exactly
+  the CRM form's fields: Full name\*, Business email\*, Phone number, Company name\*, Company website,
+  Requirement / message\*, and the consent tick box ("I agree that DAIT Partners may contact me about this enquiry and
+  store my details."). Deliverable, Deadline, Budget and Brand assets are gone. The Holiday 2026 link still opens the
+  Contact page form, with the offer written into the message. The site keeps its own look.
+- **Every submission goes to the CRM and to the email at the same time.** The email ("New enquiry from <name>
+  (<company>)") and the Mailjet list work as before; the visitor is told it worked when any of them worked.
+- **CRM → Contact Enquiries** lists every enquiry (`ENQ-0001` upward) with what was done: joined to the person's
+  existing lead, a new lead at a known company, a new company and lead, or **Needs review** when the company is
+  uncertain (you choose the company). Every user gets a notification; a lead at a company with an owner goes to that
+  owner; otherwise it is unassigned, for the team to assign. Anyone can mark an enquiry Spam.
+
+**Before or at the deploy (needs you or the server):**
+- The shared key is generated on the server during the deploy (nothing for you to type).
+- In Mailjet → Contacts → Contact properties, a text property `company` must exist (the list now stores the company
+  name). Add it if it is not there.
+- After the deploy: one real test submission from each form (the runbook says what to check), then mark the tests Spam.
+
 ## Live: web-mail release 3 (`e83f6ea`, since 28 Nov 2026)
 
 Design: `docs/superpowers/specs/2026-11-26-web-mail-email-design.md` (mockup 2026-11-26-outlook-mail, states 2, 3
@@ -338,8 +363,8 @@ migration (`docs/MIGRATIONS.md`).
 
 ## Parked by the owner
 
-- **1D public contact form + Enquiries** — "keep contact in pending, i will decide lateron" (22 Nov 2026). Open point:
-  daitpartners.com/contact already has its own brief form (contact.php → Mailjet).
+- ~~1D public contact form + Enquiries~~: taken up on 30 Nov 2026 as "website enquiries" (the website's own forms post
+  to the CRM through `contact.php`); see "Ready, not deployed: website enquiries" above.
 
 ## Kept by design (differences from the prototype you accepted)
 
