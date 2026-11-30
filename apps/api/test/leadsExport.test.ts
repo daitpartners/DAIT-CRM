@@ -286,6 +286,42 @@ describe('Import leads · update rows', () => {
     expect(detail.counts).toMatchObject({ conflicts: 0, newLeads: 1 });
   });
 
+  it('Undo removes the new person and their lead while untouched; keeps both once someone worked on the lead', async () => {
+    const importNewPerson = async (lead: Lead, name: string, email: string) => {
+      const ws = await sheetOf((await exportNow()).rawPayload);
+      const row = rowsByLead(ws).get(lead.number)!;
+      row.getCell(colOf('contactName')).value = name;
+      row.getCell(colOf('email')).value = email;
+      const batch = await stage(Buffer.from(await ws.workbook.xlsx.writeBuffer()));
+      expect((await post(`/api/imports/batches/${batch.id}/import`, { acceptHigh: false, noContactRows: 'import', notify: false })).statusCode).toBe(202);
+      expect(await runJob()).toBe(true);
+      const made = await prisma.lead.findFirstOrThrow({ where: { contact: { businessEmail: email } }, include: { contact: true } });
+      return { batch, made };
+    };
+    const w = await world();
+
+    // Untouched: the preview lists the lead, Undo removes it and its person; the lead the row named stays as it was.
+    const first = await importNewPerson(w.l1, 'Maria Lopez', 'maria@acme.test');
+    const preview = (await get(`/api/imports/batches/${first.batch.id}/undo`)).json();
+    expect(preview.remove).toMatchObject({ leads: [{ id: first.made.id, number: first.made.number }], contacts: 1 });
+    expect((await post(`/api/imports/batches/${first.batch.id}/undo`, {})).statusCode).toBe(200);
+    expect(await prisma.lead.count({ where: { id: first.made.id } })).toBe(0);
+    expect(await prisma.contact.count({ where: { id: first.made.contactId! } })).toBe(0);
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: w.l1.id } })).toMatchObject({ contactId: w.l1.contactId });
+
+    // Worked on (status changed): the lead and its person stay, listed with the reason.
+    const second = await importNewPerson(w.l1, 'Sam Reed', 'sam@acme.test');
+    await prisma.lead.update({ where: { id: second.made.id }, data: { status: 'Contacted' } });
+    const res = await post(`/api/imports/batches/${second.batch.id}/undo`, {});
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().remove).toMatchObject({ leads: [], contacts: 0 });
+    expect(res.json().keep).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'lead', id: second.made.id, reason: 'status' }),
+      expect.objectContaining({ kind: 'contact', id: second.made.contactId, reason: 'other_leads' }),
+    ]));
+    expect(await prisma.lead.count({ where: { id: second.made.id } })).toBe(1);
+  });
+
   it('stages update rows, counts them in step 4, fills blanks only, reports conflicts, creates new rows normally', async () => {
     const w = await world();
     const batch = await stage(await editedExport(w));
@@ -549,7 +585,7 @@ describe('update rows · review round', () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const created = result.changes.createdLead!;
-      expect(created).toEqual({ id: expect.any(Number), contactId: expect.any(Number) });
+      expect(created).toEqual({ id: expect.any(Number), contactId: expect.any(Number), stamp: { lead: expect.any(String), contact: expect.any(String) } });
       expect(result.changes.filled).toEqual([]);
       const mine = await prisma.lead.findUniqueOrThrow({ where: { id: created.id }, include: { contact: true } });
       expect(mine).toMatchObject({

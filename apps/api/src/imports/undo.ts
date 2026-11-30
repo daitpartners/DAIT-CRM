@@ -7,6 +7,8 @@
  *   projects, calendar events or Mailer recipients;
  * - a contact the batch created (on a new or an existing company): untouched, every lead linked to it removed with it,
  *   no emails, quotations, project stakeholders or Mailer recipients;
+ * - a new person an update row named, with their own lead (`changes.createdLead`): the lead and the contact by the same
+ *   rules as above (the lead the row named is never removed);
  * - a company the batch created: untouched (its stamp is refreshed by every row of the batch on it, so the batch's own
  *   later writes never count as an edit), all its leads and contacts removed with it, no quotations, projects, emails,
  *   locations or suggestions someone decided. A record kept keeps what hangs on it: its company, its contact, the leads
@@ -97,6 +99,16 @@ async function planUndo(db: Db, batch: Pick<ImportBatch, 'id' | 'number'>): Prom
       const s = r.stamps.company;
       // Every row on a company carries its latest stamp (refreshed per row); the latest wins regardless.
       if (s && (companyStamp.get(r.companyId) ?? '') < s) companyStamp.set(r.companyId, s);
+    }
+  }
+  // New people the batch's update rows named, with their own lead: removed by the same rules (no stamp = kept, edited).
+  for (const r of await updatedRows(db, batch.id)) {
+    const c = r.changes.createdLead;
+    if (!c) continue;
+    leadStamp.set(c.id, c.stamp?.lead);
+    if (!contactStamp.has(c.contactId)) {
+      contactStamp.set(c.contactId, c.stamp?.contact);
+      createdContacts.add(c.contactId);
     }
   }
 

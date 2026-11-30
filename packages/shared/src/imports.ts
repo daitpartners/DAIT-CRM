@@ -118,11 +118,12 @@ export function conflictProblem(c: UpdateConflict): RowProblem {
 export type UpdateFill = { entity: 'lead' | 'company' | 'contact'; id: number; field: string; value: string | number };
 /**
  * `ImportRow.changes`: what an update row did at import (a contact it created, with its stamp, for Undo; a new person
- * the row named with their own lead, the lead itself left as it was).
+ * the row named with their own lead, the lead itself left as it was, with both stamps so Undo removes them only while
+ * untouched; a row written before stamps were kept has none and its lead is never removed).
  */
 export type RowChanges = {
   filled: UpdateFill[]; conflicts: UpdateConflict[]; createdContact?: { id: number; stamp: string } | null;
-  createdLead?: { id: number; contactId: number } | null;
+  createdLead?: { id: number; contactId: number; stamp?: { lead: string; contact: string } } | null;
 };
 
 /**

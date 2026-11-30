@@ -637,7 +637,7 @@ export async function applyUpdate(
     await audit(tx, { entityType: 'contact', entityId: person.id, action: 'create', userId: ctx.user.id, after: { ...person, source } });
     const lead = await createLeadForPerson(tx, person, { createdById: ctx.user.id });
     await audit(tx, { entityType: 'lead', entityId: lead.id, action: 'create', userId: ctx.user.id, after: { ...lead, source } });
-    createdLead = { id: lead.id, contactId: person.id };
+    createdLead = { id: lead.id, contactId: person.id, stamp: { lead: lead.updatedAt.toISOString(), contact: person.updatedAt.toISOString() } };
   }
 
   // The lead.
@@ -820,11 +820,17 @@ export async function revertFilled(tx: Tx, user: AuthUser, batchNumber: string, 
   }
 }
 
-/** The records the batch's update rows filled (Undo locks them before checking). */
+/** The records the batch's update rows filled or created (Undo locks them before checking). */
 export async function filledRecordIds(db: Db, batchId: number): Promise<{ leads: number[]; companies: number[]; contacts: number[] }> {
   const rows = await updatedRows(db, batchId);
   const fills = rows.flatMap((r) => r.changes.filled ?? []);
   const ids = (entity: UpdateFill['entity']) => [...new Set(fills.filter((f) => f.entity === entity).map((f) => f.id))].sort((a, b) => a - b);
   const created = rows.map((r) => r.changes.createdContact?.id).filter((id): id is number => typeof id === 'number');
-  return { leads: ids('lead'), companies: ids('company'), contacts: [...new Set([...ids('contact'), ...created])].sort((a, b) => a - b) };
+  // New people with their own lead (Undo removes them while untouched).
+  const people = rows.map((r) => r.changes.createdLead).filter((c) => !!c);
+  return {
+    leads: [...new Set([...ids('lead'), ...people.map((c) => c.id)])].sort((a, b) => a - b),
+    companies: ids('company'),
+    contacts: [...new Set([...ids('contact'), ...created, ...people.map((c) => c.contactId)])].sort((a, b) => a - b),
+  };
 }
