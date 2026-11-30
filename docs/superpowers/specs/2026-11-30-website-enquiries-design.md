@@ -20,8 +20,10 @@ with the email.
    hidden honeypot. Removed: "What do you need?" (deliverable), Deadline, Budget, Brand assets, the hidden
    `deliverable` / `journey` fields of the pop-up.
 3. **No Country field.**
-4. **No owner:** a website lead is created **unassigned** and no allocation rule runs. Unassigned leads are already
-   visible to every user (Sales Representatives see their own and unassigned leads). The team assigns it by hand.
+4. **Owner:** no allocation rule runs. A website lead at a company whose main lead has an owner takes that owner (as
+   every new person at a company does since one lead per person; that owner is notified). Otherwise — a new company,
+   or a company whose lead has no owner — the lead is **unassigned**: unassigned leads are already visible to every
+   user (Sales Representatives see their own and unassigned leads), and the team assigns it by hand.
 5. **No language rules** for now (no allocation by language).
 6. The owner accepted my proposals (below, marked "accepted").
 
@@ -56,7 +58,8 @@ with the email.
 
 - **Contact page form** and **enquiry dock**: exactly the six fields + consent + honeypot, labels as the prototype
   (Full name, Business email, Phone number, Company name, Company website, Requirement / message, consent text from
-  `public/contact.html`). Required: name, business email, company name, message, consent. Field names posted:
+  `public/contact.html`, without the privacy-policy link: the site has no privacy page, so the text is "I agree that
+  DAIT Partners may contact me about this enquiry and store my details."). Required: name, business email, company name, message, consent. Field names posted:
   `fullName`, `email`, `phone`, `companyName`, `website`, `message`, `consent`, honeypot `honeypot` (the honeypot moves
   off `website`, which becomes the real Company website field). The dock also posts `sourcePage` (the page path).
   Styling stays the site's own; only the fields change.
@@ -93,12 +96,15 @@ with the email.
      ignored — matches one or more companies; or a known phone) → **Needs review**: no lead yet; the candidates are
      stored and shown.
   4. **Nothing matches** → new company (name, website; country empty), new contact, new lead.
-- **The new lead:** type Lead, source "Website Contact Form", status New, **unassigned**, no allocation, outreach
+- **The new lead:** type Lead, source "Website Contact Form", status New, owner as decision 4, no allocation, outreach
   language left at the CRM default (English, changeable on the lead page; nothing is decided by it), country empty,
-  `enquiry_id` set, created by: none (system). Its timeline: "Lead created" and the website enquiry line with the
-  message. No follow-up task (no owner).
+  `enquiry_id` set, created by: none (system). A person at an existing company gets their lead through
+  `createLeadForPerson` (owner copied from the company's main lead) with source, type and status set explicitly as
+  above; a new company's lead has no owner. Its timeline: "Lead created" and the website enquiry line with the
+  message. No follow-up task.
 - **Notification (accepted):** every active user gets a CRM notification "New website enquiry ENQ-… from <name>
-  (<company>)" linking to the enquiry. For Needs review the text says it needs review.
+  (<company>)" linking to the enquiry. For Needs review the text says it needs review. When the lead has an owner, the
+  owner's notification says so ("… · your lead LD-…").
 - **Spam (accepted):** the website's honeypot and rate limit stay the filter; a honeypot hit never reaches the CRM.
   In the CRM anyone can mark an enquiry **Spam**; that changes only its status (its lead, if any, is not touched).
 
@@ -112,6 +118,7 @@ with the email.
   the Manual review card for Needs review (pick a candidate company or "Create a new company", then "Confirm and create
   lead"), the Processing trace, and Linked records.
 - The prototype's "Open public form ↗" button opens `https://daitpartners.com/contact/`.
+- A review that picks an existing company follows decision 4 (the company's owner, else unassigned).
 - Who may decide a review or mark spam: every user (my call: they all see website leads; each decision is audited).
 
 ### 4. Reports and the rest
