@@ -23,8 +23,8 @@ in the git history).
   All people switch. One-time `lead-split` done on live: 28 companies, 70 new leads (32 Contacted, 38 New), 53 emails
   and 39 timeline lines moved to the person's lead; re-run shows 0. Elaine Reyes is LD-1640 (KPMG; LD-1407 stays
   Amanda's). The split used up about 70 Lead ID numbers in its preview, so LD numbers skip. Backup before it:
-  `dait_crm-pre-lead-per-person.dump` (restoring it is the only way to undo the split). Open owner questions: undoing
-  a contact added from the email panel gets a lead, but the open conversation moves to it with the next message.
+  `dait_crm-pre-lead-per-person.dump` (restoring it is the only way to undo the split). Note: a contact added from
+  the email panel gets a lead, but the open conversation moves to it with the next message.
 - **Live since 30 Nov 2026 as `58ff380`:** an import row that names a new person (added with their own lead) is no
   longer counted as a conflict; step 4 and the batch page show it on its own line ("New people: …"). Backup before it:
   `dait_crm-pre-import-new-people.dump`.
