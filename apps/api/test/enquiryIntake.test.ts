@@ -185,6 +185,61 @@ describe('receiveEnquiry', () => {
     expect(await prisma.contact.count()).toBe(1);
   });
 
+  test('a person known only as a lead without a person (imported, Lost and archived) at an email-domain company: that lead gets the new contact; no new lead; status/owner/source/archive unchanged', async () => {
+    const owner = await makeUser();
+    const kpmg = await makeCompany({ name: 'KPMG', website: 'https://kpmg.com' });
+    const waiting = await makeLead({
+      companyId: kpmg.id, contactId: null, businessEmail: 'Elaine@KPMG.com', status: 'Lost', assignedToId: owner.id,
+      leadSource: 'Import', archivedAt: new Date('2026-11-01T00:00:00Z'),
+    });
+
+    const result = await receiveEnquiry(submission({ fullName: 'Elaine Reyes', email: 'elaine@kpmg.com', companyName: 'KPMG' }));
+
+    expect(result).toMatchObject({ status: 'Processed · existing lead', leadId: waiting.id });
+    expect(await prisma.lead.count()).toBe(1);
+    const contact = await prisma.contact.findFirstOrThrow({ where: { companyId: kpmg.id } });
+    expect(contact).toMatchObject({ firstName: 'Elaine', lastName: 'Reyes' });
+    const after = await prisma.lead.findUniqueOrThrow({ where: { id: waiting.id } });
+    expect(after).toMatchObject({
+      contactId: contact.id, status: 'Lost', assignedToId: owner.id, leadSource: 'Import', archivedAt: waiting.archivedAt, enquiryId: null,
+    });
+    const titles = (await prisma.leadActivity.findMany({ where: { leadId: waiting.id }, orderBy: { id: 'asc' } })).map((l) => l.title);
+    expect(titles).toEqual(['Contact switched to Elaine Reyes', 'Website enquiry ENQ-0001 · We need a new website for our launch.']);
+    expect(await prisma.contactEnquiry.findUniqueOrThrow({ where: { id: result.id } }))
+      .toMatchObject({ leadId: waiting.id, contactId: contact.id, companyId: kpmg.id });
+    expect((await notificationsOf(owner.id)).map((n) => n.text))
+      .toEqual([`New website enquiry ENQ-0001 from Elaine Reyes (KPMG) · existing lead ${waiting.number} (Lost) · your lead ${waiting.number}`]);
+  });
+
+  test('a gmail address waiting on two leads without a person: the lowest-id lead gets the person, no new company, the trace names the other lead', async () => {
+    const shop = await makeCompany({ name: 'Raj Prints' });
+    const other = await makeCompany({ name: 'Raj Old Shop' });
+    const first = await makeLead({ companyId: shop.id, contactId: null, businessEmail: 'raj.k@gmail.com' });
+    const second = await makeLead({ companyId: other.id, contactId: null, businessEmail: 'RAJ.K@gmail.com' });
+
+    const result = await receiveEnquiry(submission({ fullName: 'Raj', email: 'raj.k@gmail.com', companyName: 'Raj Prints Pvt' }));
+
+    expect(result).toMatchObject({ status: 'Processed · existing lead', leadId: first.id });
+    expect(await prisma.company.count()).toBe(2);
+    expect(await prisma.lead.count()).toBe(2);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: second.id } })).contactId).toBeNull();
+    const trace = ((await prisma.contactEnquiry.findUniqueOrThrow({ where: { id: result.id } })).trace as { text: string }[]).map((t) => t.text);
+    expect(trace.some((t) => t.includes(first.number) && t.includes(second.number))).toBe(true);
+  });
+
+  test('a known person without a lead whose company has a lead waiting for their address: that lead gets the person', async () => {
+    const company = await makeCompany({ name: 'Acme', website: 'acme.example' });
+    const ana = await makeContact({ companyId: company.id, businessEmail: 'ana@acme.example' });
+    const waiting = await makeLead({ companyId: company.id, contactId: null, businessEmail: 'ana@acme.example', status: 'Contacted' });
+
+    const result = await receiveEnquiry(submission({ email: 'ana@acme.example', companyName: 'Acme' }));
+
+    expect(result).toMatchObject({ status: 'Processed · existing lead', leadId: waiting.id });
+    expect(await prisma.lead.count()).toBe(1);
+    expect(await prisma.contact.count()).toBe(1);
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: waiting.id } })).toMatchObject({ contactId: ana.id, status: 'Contacted' });
+  });
+
   test('a gmail address with an unknown company name: new company and lead; never linked to another gmail company', async () => {
     const gmailCo = await makeCompany({ name: 'Old Gmail Co', businessEmail: 'boss@gmail.com' });
     await makeContact({ companyId: gmailCo.id, businessEmail: 'boss@gmail.com' });

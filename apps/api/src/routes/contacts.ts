@@ -14,7 +14,7 @@ import { contactProfile, contactSummary, contactSummaryInclude } from '../compan
 import { findContactMatches } from '../companies/match.js';
 import { assertLookupValue } from '../companies/lookups.js';
 import { StaleError, isNotFound, isUniqueViolation } from '../prismaErrors.js';
-import { createLeadForPerson } from '../leads/person.js';
+import { createLeadForPerson, linkNewPerson, waitingLeadOf } from '../leads/person.js';
 import { assertLeadVisible } from '../leads/visibility.js';
 import { syncFollowUpTask } from '../leads/service.js';
 
@@ -49,23 +49,6 @@ async function clearPrimary(tx: Tx, companyId: number, userId: number): Promise<
 }
 
 /**
- * Gives the lead (no person yet) to the person just added: the timeline line and the audit entry, Do not email when the
- * person is unsubscribed from the start. False when another transaction gave the lead a person meanwhile.
- */
-async function linkNewPerson(tx: Tx, leadId: number, contact: Contact, userId: number): Promise<boolean> {
-  // `contactId: null` in the where: a lead given a person meanwhile is left alone (count 0).
-  const { count } = await tx.lead.updateMany({
-    where: { id: leadId, contactId: null },
-    data: { contactId: contact.id, ...(contact.unsubscribedAt ? { doNotEmail: true } : {}) },
-  });
-  if (count === 0) return false;
-  const name = `${contact.firstName} ${contact.lastName}`.trim();
-  await tx.leadActivity.create({ data: { leadId, activityType: 'assign', title: `Contact switched to ${name}`, byUserId: userId } });
-  await audit(tx, { entityType: 'lead', entityId: leadId, action: 'update', userId, before: { contactId: null }, after: { contactId: contact.id } });
-  return true;
-}
-
-/**
  * One lead per person (28 Nov 2026): the lead of a person just added. The lead they were added for (`forLeadId`,
  * checked by the caller); else a lead of their company with their address and no person yet (linked, never
  * duplicated); else a new lead copying the company's main lead (owner, type, language…), status New, created by
@@ -73,13 +56,7 @@ async function linkNewPerson(tx: Tx, leadId: number, contact: Contact, userId: n
  */
 async function leadForNewPerson(tx: Tx, contact: Contact, userId: number, forLeadId?: number): Promise<number> {
   if (forLeadId !== undefined && await linkNewPerson(tx, forLeadId, contact, userId)) return forLeadId;
-  const email = contact.businessEmail?.trim();
-  const waiting = email
-    ? await tx.lead.findFirst({
-      where: { companyId: contact.companyId, contactId: null, businessEmail: { equals: email, mode: 'insensitive' } },
-      orderBy: { id: 'asc' }, select: { id: true },
-    })
-    : null;
+  const waiting = await waitingLeadOf(tx, contact.businessEmail, contact.companyId);
   if (waiting && await linkNewPerson(tx, waiting.id, contact, userId)) return waiting.id;
   const lead = await createLeadForPerson(tx, contact, { createdById: userId });
   await audit(tx, { entityType: 'lead', entityId: lead.id, action: 'create', userId, after: lead });

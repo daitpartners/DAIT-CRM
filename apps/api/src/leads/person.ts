@@ -106,3 +106,37 @@ export async function markCustomer(
   if (contactId === null) return;
   await tx.contact.updateMany({ where: { id: contactId, customerSince: null }, data: { customerSince: new Date() } });
 }
+
+/**
+ * A lead waiting for this person: no person yet, the address as its business email (case-insensitive), lowest id first.
+ * At `companyId` when given, else at any company (a company-less lead never counts: a person needs a company).
+ */
+export function waitingLeadOf(tx: Tx, email: string | null | undefined, companyId?: number): Promise<Lead | null> {
+  const address = email?.trim();
+  if (!address) return Promise.resolve(null);
+  return tx.lead.findFirst({
+    where: {
+      contactId: null, businessEmail: { equals: address, mode: 'insensitive' },
+      companyId: companyId ?? { not: null },
+    },
+    orderBy: { id: 'asc' },
+  });
+}
+
+/**
+ * Gives the lead (no person yet) to the person just added: the timeline line and the audit entry (by `userId`; null =
+ * the system), Do not email when the person is unsubscribed from the start. False when another transaction gave the
+ * lead a person meanwhile.
+ */
+export async function linkNewPerson(tx: Tx, leadId: number, contact: Contact, userId: number | null): Promise<boolean> {
+  // `contactId: null` in the where: a lead given a person meanwhile is left alone (count 0).
+  const { count } = await tx.lead.updateMany({
+    where: { id: leadId, contactId: null },
+    data: { contactId: contact.id, ...(contact.unsubscribedAt ? { doNotEmail: true } : {}) },
+  });
+  if (count === 0) return false;
+  const name = `${contact.firstName} ${contact.lastName}`.trim();
+  await tx.leadActivity.create({ data: { leadId, activityType: 'assign', title: `Contact switched to ${name}`, byUserId: userId } });
+  await audit(tx, { entityType: 'lead', entityId: leadId, action: 'update', userId, before: { contactId: null }, after: { contactId: contact.id } });
+  return true;
+}

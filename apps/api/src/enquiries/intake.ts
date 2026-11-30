@@ -7,7 +7,7 @@ import { prisma } from '../db.js';
 import { audit } from '../audit.js';
 import { suppressed } from '../mailer/suppression.js';
 import { notifyUser } from '../leads/notify.js';
-import { createLeadForPerson, leadOfPerson } from '../leads/person.js';
+import { createLeadForPerson, leadOfPerson, linkNewPerson, waitingLeadOf } from '../leads/person.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -98,15 +98,25 @@ async function createCompany(tx: Tx, enquiry: ContactEnquiry): Promise<number> {
   return company.id;
 }
 
+/** What createEnquiryLead linked or made; `existing` = an existing lead (left unchanged but for its person). */
+export interface EnquiryLeadLink {
+  leadId: number;
+  contactId: number;
+  companyId: number;
+  existing: boolean;
+}
+
 /**
  * The lead for this enquiry at `companyId` (null: a new company first). The company's active contact with the email,
- * else a new one; their lead when they have one (the enquiry line added), else a new lead through createLeadForPerson
- * (owner copied from the company's main lead) with source Website Contact Form, type Lead, status New, the enquiry,
- * created by the system, and the enquiry line after "Lead created". Audited. Appends its steps to `trace` when given.
+ * else a new one. Then, as POST /contacts does (one lead per person): their lead when they have one; else the company's
+ * lead waiting for that address (no person yet), given the person; else a new lead through createLeadForPerson (owner
+ * copied from the company's main lead) with source Website Contact Form, type Lead, status New, the enquiry, created by
+ * the system. The enquiry line is added to the lead either way (after "Lead created" on a new one). Audited. Appends
+ * its steps to `trace` when given.
  */
 export async function createEnquiryLead(
   tx: Tx, enquiry: ContactEnquiry, companyId: number | null, trace: EnquiryTraceStep[] = [],
-): Promise<{ leadId: number; contactId: number; companyId: number }> {
+): Promise<EnquiryLeadLink> {
   if (companyId === null) {
     companyId = await createCompany(tx, enquiry);
     trace.push(step(`Created company #${companyId}`));
@@ -120,7 +130,13 @@ export async function createEnquiryLead(
   if (existing) {
     await addEnquiryLine(tx, existing.id, enquiry);
     trace.push(step(`Linked to the person's lead ${existing.number}`));
-    return { leadId: existing.id, contactId: contact.id, companyId };
+    return { leadId: existing.id, contactId: contact.id, companyId, existing: true };
+  }
+  const waiting = await waitingLeadOf(tx, enquiry.email, companyId);
+  if (waiting && await linkNewPerson(tx, waiting.id, contact, null)) {
+    await addEnquiryLine(tx, waiting.id, enquiry);
+    trace.push(step(`Gave lead ${waiting.number} (no person yet, same address) contact #${contact.id}; lead otherwise unchanged`));
+    return { leadId: waiting.id, contactId: contact.id, companyId, existing: true };
   }
   const made = await createLeadForPerson(tx, contact, { createdById: null, status: 'New' });
   const lead = await tx.lead.update({
@@ -130,7 +146,7 @@ export async function createEnquiryLead(
   await audit(tx, { entityType: 'lead', entityId: lead.id, action: 'create', userId: null, after: lead });
   await addEnquiryLine(tx, lead.id, enquiry);
   trace.push(step(`Created lead ${lead.number}${lead.assignedToId !== null ? ` (owner user #${lead.assignedToId})` : ' (unassigned)'}`));
-  return { leadId: lead.id, contactId: contact.id, companyId };
+  return { leadId: lead.id, contactId: contact.id, companyId, existing: false };
 }
 
 /**
@@ -175,8 +191,8 @@ async function processEnquiry(enquiry: ContactEnquiry): Promise<ReceivedEnquiry>
     if (domain) await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_NAMESPACE}::int, hashtext(${`domain:${domain}`}))`;
 
     const trace = [...(enquiry.trace as unknown as EnquiryTraceStep[])];
-    let status: EnquiryStatus;
-    let link: { leadId: number; contactId: number; companyId: number } | null = null;
+    let status: EnquiryStatus | null = null;
+    let link: EnquiryLeadLink | null = null;
     let candidates: number[] = [];
     let suffix = '';
 
@@ -187,24 +203,30 @@ async function processEnquiry(enquiry: ContactEnquiry): Promise<ReceivedEnquiry>
       select: { id: true, companyId: true, leads: { select: { id: true } } },
     });
     const person = known.find((c) => c.leads.length > 0) ?? known[0];
-    const company = !person && domain ? await tx.company.findUnique({ where: { domain }, select: { id: true } }) : null;
+    // No contact yet, but a lead with that address and no person (an imported lead): that is the person's lead.
+    const waiting = person ? [] : await tx.lead.findMany({
+      where: { contactId: null, companyId: { not: null }, businessEmail: { equals: email, mode: 'insensitive' } },
+      orderBy: { id: 'asc' }, select: { id: true, number: true, companyId: true },
+    });
+    const company = !person && !waiting.length && domain ? await tx.company.findUnique({ where: { domain }, select: { id: true } }) : null;
     if (person && person.leads.length > 0) {
       const lead = await tx.lead.findUniqueOrThrow({ where: { id: person.leads[0]!.id } });
       trace.push(step(`Matched contact #${person.id} with lead ${lead.number}`));
       await addEnquiryLine(tx, lead.id, enquiry);
       trace.push(step(`Added the enquiry to lead ${lead.number}'s timeline (lead unchanged)`));
-      link = { leadId: lead.id, contactId: person.id, companyId: person.companyId };
-      status = 'Processed · existing lead';
-      suffix = ` · existing lead ${lead.number} (${lead.status})`;
+      link = { leadId: lead.id, contactId: person.id, companyId: person.companyId, existing: true };
     } else if (person) {
       trace.push(step(`Matched contact #${person.id} at company #${person.companyId} (no lead)`));
       link = await createEnquiryLead(tx, enquiry, person.companyId, trace);
-      status = 'Processed · existing company';
+    } else if (waiting.length) {
+      const [first, ...others] = waiting;
+      trace.push(step(`Matched lead ${first!.number} (no person yet) by address at company #${first!.companyId}`
+        + (others.length ? `; other leads waiting for the address: ${others.map((l) => l.number).join(', ')}` : '')));
+      link = await createEnquiryLead(tx, enquiry, first!.companyId!, trace);
     } else if (company) {
       // 2. The company is known by the business-email domain.
       trace.push(step(`Matched company #${company.id} by email domain`));
       link = await createEnquiryLead(tx, enquiry, company.id, trace);
-      status = 'Processed · existing company';
     } else {
       candidates = await enquiryCandidates(tx, enquiry);
       if (candidates.length > 0) {
@@ -220,17 +242,23 @@ async function processEnquiry(enquiry: ContactEnquiry): Promise<ReceivedEnquiry>
       }
     }
 
-    const lead = link ? await tx.lead.findUniqueOrThrow({ where: { id: link.leadId }, select: { number: true, assignedToId: true } }) : null;
+    const lead = link
+      ? await tx.lead.findUniqueOrThrow({ where: { id: link.leadId }, select: { number: true, status: true, assignedToId: true } })
+      : null;
+    if (link && lead && status === null) {
+      status = link.existing ? 'Processed · existing lead' : 'Processed · existing company';
+      if (link.existing) suffix = ` · existing lead ${lead.number} (${lead.status})`;
+    }
     const notified = await notifyAll(tx, enquiry, suffix, lead);
     trace.push(step(`Notified ${notified} users`));
     await tx.contactEnquiry.update({
       where: { id: enquiry.id },
       data: {
-        status, trace: trace as unknown as Prisma.InputJsonValue, reviewCandidates: candidates,
+        status: status ?? 'Needs review', trace: trace as unknown as Prisma.InputJsonValue, reviewCandidates: candidates,
         leadId: link?.leadId ?? null, contactId: link?.contactId ?? null, companyId: link?.companyId ?? null,
       },
     });
-    return { id: enquiry.id, number: enquiry.number, status, leadId: link?.leadId ?? null };
+    return { id: enquiry.id, number: enquiry.number, status: status ?? 'Needs review', leadId: link?.leadId ?? null };
   });
 }
 
