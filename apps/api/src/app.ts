@@ -35,6 +35,7 @@ import { projectRoutes } from './routes/projects.js';
 import { settingsRoutes } from './routes/settings.js';
 import { researchRoutes } from './routes/research.js';
 import { publicEnquiryRoutes } from './routes/publicEnquiries.js';
+import { enquiryRoutes } from './routes/enquiries.js';
 import { NotFoundError, ValidationError } from './validate.js';
 import { MailAccessError } from './mail/access.js';
 import { MailChangeError } from './mail/changes.js';
@@ -192,5 +193,6 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(importRoutes, { prefix: '/api' });
   await app.register(importBatchRoutes, { prefix: '/api' });
   await app.register(publicEnquiryRoutes, { prefix: '/api' });
+  await app.register(enquiryRoutes, { prefix: '/api' });
   return app;
 }

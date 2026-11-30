@@ -26,7 +26,8 @@ interface Logger {
   error: (obj: object, msg: string) => void;
 }
 
-const step = (text: string): EnquiryTraceStep => ({ at: new Date().toISOString(), text });
+/** One trace step, timed now. */
+export const step = (text: string): EnquiryTraceStep => ({ at: new Date().toISOString(), text });
 
 /** Business-email domain: null for free mail (gmail.com …) and shared hosts, which say nothing about the company. */
 function businessDomain(email: string): string | null {
@@ -42,7 +43,7 @@ const lineTitle = (e: Pick<ContactEnquiry, 'number' | 'message'>) =>
   `Website enquiry ${e.number} · ${e.message.replace(/\s+/g, ' ').trim().slice(0, 80)}`;
 
 /** The enquiry's line on a lead's timeline (system). */
-async function addEnquiryLine(tx: Tx, leadId: number, enquiry: ContactEnquiry): Promise<void> {
+export async function addEnquiryLine(tx: Tx, leadId: number, enquiry: ContactEnquiry): Promise<void> {
   await tx.leadActivity.create({
     data: {
       leadId, activityType: 'enquiry', title: lineTitle(enquiry), relatedType: 'enquiry', relatedId: enquiry.id, byUserId: null,
@@ -96,6 +97,20 @@ async function createCompany(tx: Tx, enquiry: ContactEnquiry): Promise<number> {
   });
   await audit(tx, { entityType: 'company', entityId: company.id, action: 'create', userId: null, after: company });
   return company.id;
+}
+
+/**
+ * Takes the enquiry's transaction locks: its email (lower case), so two decisions for one person never both create a
+ * lead, then its business-email domain, so two new people at one new company never both create it. Returns the
+ * business domain (null for free mail and shared hosts). Every path that may create an enquiry's lead takes these.
+ */
+export async function lockEnquiry(tx: Tx, email: string): Promise<string | null> {
+  const lower = email.toLowerCase();
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_NAMESPACE}::int, hashtext(${lower}))`;
+  const domain = businessDomain(lower);
+  // Two new people at one new company at once: the second waits and then finds the company by its domain.
+  if (domain) await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_NAMESPACE}::int, hashtext(${`domain:${domain}`}))`;
+  return domain;
 }
 
 /** What createEnquiryLead linked or made; `existing` = an existing lead (left unchanged but for its person). */
@@ -185,10 +200,7 @@ async function notifyAll(tx: Tx, enquiry: ContactEnquiry, suffix: string, lead: 
 async function processEnquiry(enquiry: ContactEnquiry): Promise<ReceivedEnquiry> {
   return prisma.$transaction(async (tx) => {
     const email = enquiry.email.toLowerCase();
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_NAMESPACE}::int, hashtext(${email}))`;
-    const domain = businessDomain(email);
-    // Two new people at one new company at once: the second waits and then finds the company by its domain.
-    if (domain) await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_NAMESPACE}::int, hashtext(${`domain:${domain}`}))`;
+    const domain = await lockEnquiry(tx, email);
 
     const trace = [...(enquiry.trace as unknown as EnquiryTraceStep[])];
     let status: EnquiryStatus | null = null;

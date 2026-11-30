@@ -38,10 +38,56 @@ export const EnquirySubmitSchema = z.object({
 });
 export type EnquirySubmit = z.infer<typeof EnquirySubmitSchema>;
 
-/** A row of the enquiries list (Task 3 fills it). */
+/** Company research statuses that show a processed enquiry as "Enrichment pending". */
+export const ENQUIRY_PENDING_RESEARCH = ['Not started', 'Pending', 'Processing'] as const;
+
+/** What the list shows as the processing status: the stored status, or "Enrichment pending". */
+export type EnquiryShownStatus = EnquiryStatus | 'Enrichment pending';
+
+/** A row of the enquiries list (GET /api/enquiries). */
 export interface EnquiryRow {
   number: string;
+  fullName: string;
+  email: string;
+  companyName: string;
+  phone: string | null;
+  message: string;
+  /** ISO time. */
+  submittedAt: string;
+  status: EnquiryStatus;
+  /** "Enrichment pending" for a processed enquiry whose company's research has not finished (not started, queued, running). */
+  shownStatus: EnquiryShownStatus;
+  lead: { id: number; number: string } | null;
 }
 
-/** One enquiry with everything the side panel shows (Task 3 fills it). */
-export type EnquiryDetail = EnquiryRow;
+/** GET /api/enquiries: the rows of one tab (newest first) and every tab's count (not narrowed by the search). */
+export interface EnquiryList {
+  items: EnquiryRow[];
+  counts: Record<EnquiryTab, number>;
+}
+
+/** One enquiry with everything the side panel shows (GET /api/enquiries/:number). */
+export interface EnquiryDetail extends EnquiryRow {
+  website: string | null;
+  sourcePage: string | null;
+  spamCheck: string;
+  trace: EnquiryTraceStep[];
+  contact: { id: number; name: string } | null;
+  company: { id: number; number: string; name: string } | null;
+  /** The linked lead's status, null without a lead. */
+  leadStatus: string | null;
+  /** The review candidates (Needs review), in stored order. */
+  candidates: { id: number; number: string; name: string }[];
+}
+
+/** POST /api/enquiries/:number/resolve: an existing company (a candidate or any other) or a new company. */
+export const EnquiryResolveSchema = z.object({
+  companyId: z.union([z.number().int().positive(), z.literal('new')]),
+});
+export type EnquiryResolve = z.infer<typeof EnquiryResolveSchema>;
+
+/** GET /api/enquiries query: tab (default all) and search. */
+export const EnquiryListQuerySchema = z.object({
+  tab: z.enum(['all', 'processed', 'pending', 'review', 'spam']).default('all'),
+  s: z.string().trim().max(200).optional(),
+});

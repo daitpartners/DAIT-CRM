@@ -69,6 +69,8 @@ model User {
 
   emailSuppressions EmailSuppression[]
 
+  reviewedEnquiries ContactEnquiry[] @relation("EnquiryReviewer")
+
   @@map("users")
 }
 
@@ -1278,6 +1280,8 @@ model ContactEnquiry {
   lead    Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
   contact Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
   company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  /// Who decided the review or marked it spam.
+  reviewedBy User? @relation("EnquiryReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
 
   @@index([status])
   @@index([email])
