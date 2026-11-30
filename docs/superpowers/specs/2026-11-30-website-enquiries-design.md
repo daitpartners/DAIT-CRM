@@ -93,11 +93,15 @@ with the email.
   2. **The company is known by the business-email domain** (free-mail domains such as gmail.com never match) → a new
      contact at that company and their own lead.
   3. **Uncertain** (no email-domain match, but the typed website's domain, or the company name — case and punctuation
-     ignored — matches one or more companies; or a known phone) → **Needs review**: no lead yet; the candidates are
-     stored and shown.
-  4. **Nothing matches** → new company (name, website; country empty), new contact, new lead.
+     ignored, or the same company-name key the CRM stores for duplicates: accents folded, legal forms such as Ltd /
+     S.A. dropped — matches one or more companies; or a known phone) → **Needs review**: no lead yet; the candidates
+     are stored and shown.
+  4. **Nothing matches** → new company (name, website; country empty; its domain from the business email, else from
+     the typed website), new contact, new lead.
+  An enquiry someone marked Spam or decided before its processing ran is left as it is (final review).
 - **The new lead:** type Lead, source "Website Contact Form", status New, owner as decision 4, no allocation, outreach
-  language left at the CRM default (English, changeable on the lead page; nothing is decided by it), country empty,
+  language as `createLeadForPerson` copies it from the company's main lead at an existing company, English at a new
+  company (changeable on the lead page; nothing is decided by it), no import batch, country empty,
   `enquiry_id` set, created by: none (system). A person at an existing company gets their lead through
   `createLeadForPerson` (owner copied from the company's main lead) with source, type and status set explicitly as
   above; a new company's lead has no owner. Its timeline: "Lead created" and the website enquiry line with the
@@ -119,6 +123,10 @@ with the email.
   lead"), the Processing trace, and Linked records.
 - The prototype's "Open public form ↗" button opens `https://daitpartners.com/contact/`.
 - A review that picks an existing company follows decision 4 (the company's owner, else unassigned).
+- "Enrichment pending" = processed, and the company's research is queued or running (`Pending`, `Processing`); a
+  company never researched (`Not started`) shows as Processed, since research is not automatic.
+- After "Confirm and create lead" the toast says "Lead LD-… created from ENQ-…" (or "ENQ-… added to lead LD-…" when
+  the enquiry joined an existing lead), and the lead opens only when the deciding user may see it.
 - Who may decide a review or mark spam: every user (my call: they all see website leads; each decision is audited).
 
 ### 4. Reports and the rest

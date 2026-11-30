@@ -31,7 +31,9 @@ is static HTML/JS built by `node build.mjs` with PHP 8 `contact.php`.
 - Lead source value: `Website Contact Form`. Lead type `Lead`, status `New`. Created by: null (system).
 - Owner rule: a person at a company whose main lead (`mainLeadOf`) has an owner gets that owner (via
   `createLeadForPerson`); a new company's lead, or a company whose main lead has no owner, is unassigned. No
-  allocation rules run. Outreach language: the CRM default (`en`).
+  allocation rules run. Outreach language: for an existing company, what `createLeadForPerson` copies from the
+  company's main lead; for a new company, `en` (controller ruling, final review). Import batch: always cleared
+  (`importBatch: null`) on the website lead.
 - Enquiry numbers `ENQ-0001` upward (4 digits zero-padded, wider when past 9999).
 - Statuses stored: `Processed`, `Processed · existing company`, `Processed · existing lead`, `Needs review`, `Spam`.
 - Mail privacy and logs: logs and CLI output carry ids and counts only, never names, emails or messages.

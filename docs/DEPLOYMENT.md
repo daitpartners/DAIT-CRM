@@ -909,7 +909,11 @@ next to `mailjet.php`). Both must hold the same value.
    use a private window) and send a second test; its Source page is `/`. Mark both test enquiries **Spam** in the CRM
    if they should not count (that changes only their status), and delete the test leads if wanted. If the CRM shows
    nothing, read the site's PHP error log: `contact.php: CRM leg failed: HTTP 403` means the two keys differ,
-   `HTTP 404` means the CRM has no key, `HTTP 0` means the CRM did not answer within 5 s, `CRM leg skipped: no usable
+   `HTTP 404` means the CRM has no key, `HTTP 422` means the form passed something the CRM refuses (an unusual email
+   syntax the CRM's check rejects, or a field over the CRM's length limit once trimmed and counted in Unicode
+   characters: the visitor still got the Mailjet email, so enter that one by hand), `HTTP 429` means the CRM's limit
+   of 30 submissions a minute was reached (a flood; the Mailjet legs still ran), `HTTP 0` means the CRM did not answer
+   within 5 s, `CRM leg skipped: no usable
    CRM config` means `crm.php` is missing, unreadable by `daitp5393`, broken (a PHP error in it), or lacks `url` /
    `key`; the Mailjet list and email legs still run. (`Mailjet list and email legs skipped: no usable Mailjet config`
    is the same for `mailjet.php`: the CRM leg still runs. Only when neither file is usable does the visitor get "The
