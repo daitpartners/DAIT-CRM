@@ -31,6 +31,7 @@ in the git history).
 - **Live since 30 Nov 2026 as `387f593`:** undoing an import also removes the new people (and their own leads) its
   update rows added, while nobody has worked on them; worked-on ones stay, listed with the reason. Backup before it:
   `dait_crm-pre-import-undo-new-people.dump`.
+- **Live since 1 Dec 2026 as `8f47e48`:** an Edit button at the end of every Leads, Companies and Contacts row (Leads and Companies open the record with its edit dialog; Contacts opens Edit contact on the list; backup `dait_crm-pre-list-edit-buttons.dump`). Not in the prototype; owner asked for it.
 - **Live since 1 Dec 2026 as `4833ea0`:** the lead page's Email button opens the Email tab with the lead's email in To
   (also right after a send, when To used to go blank); the Send via mailer popup takes 90% of the window. Backup before
   it: `dait_crm-pre-email-button-mailer-size.dump`. **Your to-do:** the one live template ("DAIT-Holiday-2026-Email_2",
