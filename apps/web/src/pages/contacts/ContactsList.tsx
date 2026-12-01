@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { CONTACT_SORTS, lookupLabel, safeUrl } from '@dait-crm/shared';
 import { ApiError } from '../../api/client';
-import { contactName, useContacts, type ContactListQuery, type ContactSort } from '../../api/contacts';
+import { contactName, useContacts, type ContactListQuery, type ContactSort, type ContactSummary } from '../../api/contacts';
 import { useLookups } from '../../api/queries';
 import { useCurrentUser } from '../../api/useCurrentUser';
 import { Icons } from '../../components/Icons';
@@ -41,6 +41,7 @@ export function ContactsList() {
   const { data, isPending, error } = useContacts(query);
   const { data: lookups } = useLookups();
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ContactSummary | null>(null);
 
   usePageClamp(data, update);
 
@@ -82,6 +83,7 @@ export function ContactsList() {
     plain('phone', t('Phone')),
     plain('type', t('Type')),
     plain('primary', t('Primary')),
+    ...(canManage ? [plain('actions', <span className="sr">{t('Actions')}</span>)] : []),
   ];
   const dim = <span className="dim">—</span>;
 
@@ -163,6 +165,13 @@ export function ContactsList() {
                     <td>{c.phone ?? c.mobile ?? dim}</td>
                     <td>{typeText(c.contactType)}</td>
                     <td>{c.isPrimary ? <span className="badge b-ok">{t('Primary')}</span> : dim}</td>
+                    {canManage ? (
+                      <td>
+                        <button type="button" className="btn xs" onClick={() => setEditing(c)} aria-label={t('Edit {name}', { name: contactName(c) })}>
+                          {t('Edit')}
+                        </button>
+                      </td>
+                    ) : null}
                   </tr>
                 );
               })}
@@ -185,6 +194,7 @@ export function ContactsList() {
           }}
         />
       ) : null}
+      {editing ? <ContactModal companyId={editing.company.id} contact={editing} onClose={() => setEditing(null)} /> : null}
     </>
   );
 }

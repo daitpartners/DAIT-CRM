@@ -232,6 +232,7 @@ export function LeadsList() {
     sortable('assignedTo', t('Assigned to')),
     sortable('nextFollowUp', t('Next follow-up')),
     sortable('createdBy', t('Created by')),
+    ...(canManage ? [plain('actions', <span className="sr">{t('Actions')}</span>)] : []),
   ];
 
   const counts = data?.counts;
@@ -521,6 +522,20 @@ export function LeadsList() {
                         {/* Created by (lead per person, decision 5): who created or imported the lead, in place of the date. */}
                         {l.createdBy?.name ?? dim}
                       </td>
+                      {canManage ? (
+                        <td onClick={(e) => e.stopPropagation()}>
+                          {l.archivedAt === null ? (
+                            <button
+                              type="button"
+                              className="btn xs"
+                              onClick={() => navigate(`/leads/${l.id}`, { state: { edit: true } })}
+                              aria-label={t('Edit {name}', { name: l.number })}
+                            >
+                              {t('Edit')}
+                            </button>
+                          ) : null}
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })}

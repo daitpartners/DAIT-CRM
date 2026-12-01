@@ -61,7 +61,8 @@ function renderList(me: Me) {
 const createdCell = (number: string) => {
   const row = screen.getByRole('link', { name: number }).closest('tr')!;
   const cells = within(row).getAllByRole('cell');
-  return cells[cells.length - 1]!;
+  // The last cell is the row's Edit button (owner request, 1 Dec 2026); Created by is just before it.
+  return cells[cells.length - 2]!;
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -75,7 +76,7 @@ describe('Leads list columns (one lead per person, owner decision 5)', () => {
     await screen.findByText('Company 1');
     expect(headers()).toEqual([
       'Lead ID', 'Lead Name', 'Company Name', 'Language', 'Type', 'Source', 'Status', 'Country', 'Priority', 'Assigned to',
-      'Next follow-up', 'Created by',
+      'Next follow-up', 'Created by', 'Actions',
     ]);
     // Lead Name and Created by sort (Lead Name by the person, Created by by the creator's name).
     expect(screen.getByRole('button', { name: /Lead Name/ })).toBeInTheDocument();
@@ -102,7 +103,7 @@ describe('Leads list columns (one lead per person, owner decision 5)', () => {
     await screen.findByText('Company 1');
     expect(headers()).toEqual([
       'ID del lead', 'Nombre del lead', 'Nombre de la empresa', 'Idioma', 'Tipo', 'Fuente', 'Estado', 'País', 'Prioridad', 'Asignado a',
-      'Próximo seguimiento', 'Creado por',
+      'Próximo seguimiento', 'Creado por', 'Acciones',
     ]);
   });
 
@@ -111,7 +112,7 @@ describe('Leads list columns (one lead per person, owner decision 5)', () => {
     await screen.findByText('Company 1');
     expect(headers()).toEqual([
       'ID du lead', 'Nom du lead', 'Nom de l’entreprise', 'Langue', 'Type', 'Source', 'Statut', 'Pays', 'Priorité', 'Attribué à',
-      'Prochaine relance', 'Créé par',
+      'Prochaine relance', 'Créé par', 'Actions',
     ]);
   });
 });

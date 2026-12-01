@@ -158,6 +158,7 @@ export function CompaniesList() {
     plain('leads', t('Leads')),
     plain('verification', t('Verification')),
     sortable('status', t('Status')),
+    ...(canManage ? [plain('actions', <span className="sr">{t('Actions')}</span>)] : []),
   ];
   const tiles = data?.tiles;
   const counts = data?.counts;
@@ -329,6 +330,7 @@ export function CompaniesList() {
                     selected={selected.has(c.id)}
                     onToggle={() => toggle(c.id)}
                     onOpen={() => navigate(`/companies/${c.id}`)}
+                    onEdit={canManage ? () => navigate(`/companies/${c.id}`, { state: { edit: true } }) : undefined}
                     industry={industryName(c.industry)}
                     country={countryName(c.country)}
                     size={sizeName(c.employeeRange)}
@@ -362,13 +364,15 @@ type RowProps = {
   selected: boolean;
   onToggle: () => void;
   onOpen: () => void;
+  /** The row-end Edit button: opens the company with its Edit profile form. */
+  onEdit?: () => void;
   industry: string | null;
   country: string | null;
   size: string | null;
 };
 
 /** A list row in the prototype's columns: the legal name where set, as the prototype (review #07). */
-function CompanyRow({ c, selectable, selected, onToggle, onOpen, industry, country, size }: RowProps) {
+function CompanyRow({ c, selectable, selected, onToggle, onOpen, onEdit, industry, country, size }: RowProps) {
   const t = useT();
   const dim = <span className="dim">—</span>;
   const site = c.domain ? safeUrl(`https://${c.domain}`) : null;
@@ -419,6 +423,13 @@ function CompanyRow({ c, selectable, selected, onToggle, onOpen, industry, count
       <td>
         <span className={companyStatusBadge(c.status)}>{companyStatusText(t, c.status)}</span>
       </td>
+      {onEdit ? (
+        <td onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="btn xs" onClick={onEdit} aria-label={t('Edit {name}', { name: c.name })}>
+            {t('Edit')}
+          </button>
+        </td>
+      ) : null}
     </tr>
   );
 }

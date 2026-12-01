@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { safeUrl } from '@dait-crm/shared';
 import { ApiError } from '../../api/client';
@@ -59,7 +59,11 @@ export function CompanyProfile() {
   const { data: customers } = useContacts({ companyId: id, customers: '1', inactive: '1', page: 1, pageSize: 1 }, Number.isInteger(id) && !allPeople);
   const lookupText = useLookupText(lang);
   // undefined = closed; null = whole form (header Edit); a section = that group's Edit button.
-  const [editing, setEditing] = useState<CompanySection | null | undefined>(undefined);
+  // The Companies list's row Edit button arrives with `state.edit`: open the whole form at once.
+  const [editing, setEditing] = useState<CompanySection | null | undefined>(() => (canManage && (location.state as { edit?: boolean } | null)?.edit ? null : undefined));
+  useEffect(() => {
+    if ((location.state as { edit?: boolean } | null)?.edit) navigate({ pathname: location.pathname, hash: location.hash }, { replace: true, state: null });
+  }, []);
   const [adding, setAdding] = useState<'contact' | 'project' | null>(null);
   const toast = useToast();
   const newQuote = useCreateQuotationForCompany();

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { isClosedStatus } from '@dait-crm/shared';
 import { ApiError } from '../../api/client';
 import { useLeadAction, useLead, type LeadFull } from '../../api/leads';
@@ -71,15 +71,20 @@ function LeadView({ lead }: { lead: LeadFull }) {
   const action = useLeadAction();
   const { date } = useFormatDate();
   const { data: lookups } = useLookups();
-  const [dialog, setDialog] = useState<Dialog>(null);
   const compose = useComposeControl();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const canManage = me.can('manage_leads');
   const canDelete = me.can('delete_leads');
   const archived = lead.archivedAt !== null;
   const closed = isClosedStatus(lead.status);
   const live = canManage && !archived;
+  // The Leads list's row Edit button arrives with `state.edit`: open Edit profile at once.
+  const [dialog, setDialog] = useState<Dialog>(() => (live && (location.state as { edit?: boolean } | null)?.edit ? 'profile' : null));
+  useEffect(() => {
+    if ((location.state as { edit?: boolean } | null)?.edit) navigate({ pathname: location.pathname, hash: location.hash }, { replace: true, state: null });
+  }, []);
   const canProfile = me.can('manage_companies') && lead.contact !== null && !archived;
   const statuses = lookups?.lead_status ?? [];
 
