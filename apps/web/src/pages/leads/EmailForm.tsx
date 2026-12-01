@@ -88,13 +88,17 @@ function withSignature(base: MessageValue, sig: string | null): MessageValue {
  * flow: the "Set the next follow-up" box for an open lead, then the Undo toast; Send ▾ offers Schedule send. Undo fills
  * the form again from the draft, and the next Send uses that draft.
  */
-export function EmailForm({ lead, disabled }: { lead: LeadFull; disabled?: boolean }) {
+export function EmailForm({ lead, disabled, opens = 0 }: { lead: LeadFull; disabled?: boolean; opens?: number }) {
   const t = useT();
   const toast = useToast();
   const me = useCurrentUser();
   const company = lead.company?.name ?? lead.companyName;
   const first = lead.contact?.firstName || company;
   const [to, setTo] = useState(lead.contact?.email ?? '');
+  // The page's Email button (owner, 1 Dec 2026): an emptied To gets the lead's email back; a typed address stays.
+  useEffect(() => {
+    if (opens > 0 && lead.contact?.email) setTo((cur) => (cur.trim() ? cur : lead.contact!.email!));
+  }, [opens]);
   // The intro is written in the lead's outreach language, whatever the user's screen language.
   const leadLang = lead.outreachLanguage ?? 'en';
   const opening = INTRO[leadLang](first, company, me.name);
@@ -241,12 +245,12 @@ export function EmailForm({ lead, disabled }: { lead: LeadFull; disabled?: boole
     return d.id;
   }
 
-  /** Back to an empty form: no recipient, the intro text again, Cc from the chosen project, no template. */
+  /** Back to a fresh form: the lead's email in To, the intro text again, Cc from the chosen project, no template. */
   function resetForm() {
     held.current = null;
     setHeldId(null);
     setKept(null);
-    setTo('');
+    setTo(lead.contact?.email ?? '');
     projectAdded.current = [];
     applyProject(projects.find((p) => p.id === projectId), [], '');
     setTemplateId('');

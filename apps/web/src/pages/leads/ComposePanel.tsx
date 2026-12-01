@@ -24,8 +24,10 @@ export type ComposeControl = {
   setTab: (tab: string) => void;
   closed: boolean;
   setClosed: (closed: boolean) => void;
-  /** Opens the box on the Email tab, scrolls to it and puts the cursor in Subject. */
+  /** Opens the box on the Email tab, scrolls to it and puts the cursor in Subject (an empty To gets the lead's email). */
   openEmail: () => void;
+  /** How many times `openEmail` ran: the Email form refills an empty To when it changes. */
+  emailOpens: number;
 };
 
 export const ComposeContext = createContext<ComposeControl | null>(null);
@@ -34,6 +36,7 @@ export const ComposeContext = createContext<ComposeControl | null>(null);
 export function useComposeControl(): ComposeControl {
   const [tab, setTab] = useState('email');
   const [closed, setClosedState] = useState(readFold);
+  const [emailOpens, setEmailOpens] = useState(0);
 
   function setClosed(next: boolean) {
     setClosedState(next);
@@ -47,6 +50,7 @@ export function useComposeControl(): ComposeControl {
   function openEmail() {
     setTab('email');
     setClosed(false);
+    setEmailOpens((n) => n + 1);
     // After the panel is shown: bring the composer into view and focus Subject.
     requestAnimationFrame(() => {
       document.getElementById('composer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -54,7 +58,7 @@ export function useComposeControl(): ComposeControl {
     });
   }
 
-  return { tab, setTab, closed, setClosed, openEmail };
+  return { tab, setTab, closed, setClosed, openEmail, emailOpens };
 }
 
 /**
@@ -64,7 +68,7 @@ export function useComposeControl(): ComposeControl {
  */
 export function ComposePanel({ lead, statuses, live }: { lead: LeadFull; statuses: LookupValue[]; live: boolean }) {
   const t = useT();
-  const { tab, setTab, closed, setClosed } = useContext(ComposeContext)!;
+  const { tab, setTab, closed, setClosed, emailOpens } = useContext(ComposeContext)!;
 
   return (
     <section id="composer" className={closed ? 'card flush composer is-closed' : 'card flush composer'} aria-label={t('Compose')}>
@@ -87,7 +91,7 @@ export function ComposePanel({ lead, statuses, live }: { lead: LeadFull; statuse
           {/* All four forms stay mounted (hidden when inactive or folded) so a draft survives a tab switch. */}
           <div hidden={closed || tab !== 'email'}>
             {/* Remount when the contact or the outreach language changes so To, greeting and intro follow them. */}
-            <EmailForm key={`${lead.contact?.id ?? 'none'}-${lead.outreachLanguage}`} lead={lead} disabled={!live} />
+            <EmailForm key={`${lead.contact?.id ?? 'none'}-${lead.outreachLanguage}`} lead={lead} disabled={!live} opens={emailOpens} />
           </div>
           <div hidden={closed || tab !== 'call'}>
             <CallNoteForm lead={lead} statuses={statuses} disabled={!live} />

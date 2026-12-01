@@ -100,7 +100,7 @@ describe('ProfileCard', () => {
     const openEmail = vi.fn();
     render(
       <Wrap qc={makeClient()}>
-        <ComposeContext.Provider value={{ tab: 'call', setTab: vi.fn(), closed: false, setClosed: vi.fn(), openEmail }}>
+        <ComposeContext.Provider value={{ tab: 'call', setTab: vi.fn(), closed: false, setClosed: vi.fn(), openEmail, emailOpens: 0 }}>
           <ProfileCard lead={makeLead()} />
         </ComposeContext.Provider>
       </Wrap>,

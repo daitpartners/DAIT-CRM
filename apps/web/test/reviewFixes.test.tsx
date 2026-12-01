@@ -9,7 +9,7 @@ import { STATUSES, Wrap, makeClient, makeLead, rep } from './leadFixture';
 
 afterEach(() => vi.unstubAllGlobals());
 
-const control = { tab: 'email', setTab: vi.fn(), closed: false, setClosed: vi.fn(), openEmail: vi.fn() };
+const control = { tab: 'email', setTab: vi.fn(), closed: false, setClosed: vi.fn(), openEmail: vi.fn(), emailOpens: 0 };
 const noContact = { contact: null, contactId: null };
 const priya = {
   ...makeLead().contact!, id: 21, firstName: 'Priya', lastName: 'Raman', name: 'Priya Raman', email: 'priya@northwind.in',

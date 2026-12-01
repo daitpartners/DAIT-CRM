@@ -155,6 +155,40 @@ describe('lead page conflicts', () => {
     await u.click(screen.getByRole('tab', { name: 'Meeting' }));
     expect(screen.getByRole('textbox', { name: /Title/ })).toHaveValue('Kick-off with ops');
   });
+
+  it("the page's Email button opens the Email tab and puts the lead's email back in an emptied To (owner, 1 Dec 2026)", async () => {
+    const u = userEvent.setup();
+    const lead = { ...baseLead, contact: { ...makeLead().contact!, firstName: 'Tom', email: 'tom@meridian.in' } };
+    // jsdom has no scrolling.
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/leads/5') return Response.json(lead);
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+    const qc = setup();
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/leads/5']}>
+            <Routes>
+              <Route path="/leads/:id" element={<LeadPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    const to = await screen.findByRole('textbox', { name: 'To' });
+    await u.clear(to);
+    await u.click(screen.getByRole('tab', { name: 'Call note' }));
+    await u.click(screen.getByRole('button', { name: 'Email' }));
+    expect(screen.getByRole('tab', { name: 'Email' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('textbox', { name: 'To' })).toHaveValue('tom@meridian.in');
+    // A typed address is left as it is.
+    await u.clear(screen.getByRole('textbox', { name: 'To' }));
+    await u.type(screen.getByRole('textbox', { name: 'To' }), 'ops@meridian.in');
+    await u.click(screen.getByRole('button', { name: 'Email' }));
+    expect(screen.getByRole('textbox', { name: 'To' })).toHaveValue('ops@meridian.in');
+  });
 });
 
 type Call = { url: string; method: string; body: Record<string, unknown> | undefined };
@@ -412,8 +446,8 @@ describe('lead email form: the one send path (web-mail release 3)', () => {
     });
     expect(api.of('/api/mail/drafts/9/send')[0]!.bodyHtml).toMatch(/^<p>Hi Tom,<\/p><p>Thanks for getting in touch/);
     expect(await screen.findByText(/^Sent · follow-up added for/)).toBeInTheDocument();
-    // The form starts again.
-    expect(screen.getByRole('textbox', { name: 'To' })).toHaveValue('');
+    // The form starts again, with the lead's email in To (owner, 1 Dec 2026).
+    expect(screen.getByRole('textbox', { name: 'To' })).toHaveValue('tom@meridian.in');
   });
 
   it('lead page: a closed lead sends without the follow-up box', async () => {
@@ -435,7 +469,7 @@ describe('lead email form: the one send path (web-mail release 3)', () => {
     await user.type(screen.getByRole('textbox', { name: 'Subject' }), 'Pricing');
     await sendWith(user);
     const toast = (await screen.findByText(/^Sent$/)).closest('.utoast') as HTMLElement;
-    expect(screen.getByRole('textbox', { name: 'To' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: 'Subject' })).not.toHaveValue('Pricing');
     await user.click(within(toast).getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'To' })).toHaveValue('tom@meridian.in'));
     expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('Pricing');
