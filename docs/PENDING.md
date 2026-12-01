@@ -31,6 +31,11 @@ in the git history).
 - **Live since 30 Nov 2026 as `387f593`:** undoing an import also removes the new people (and their own leads) its
   update rows added, while nobody has worked on them; worked-on ones stay, listed with the reason. Backup before it:
   `dait_crm-pre-import-undo-new-people.dump`.
+- **Live since 1 Dec 2026 as `4833ea0`:** the lead page's Email button opens the Email tab with the lead's email in To
+  (also right after a send, when To used to go blank); the Send via mailer popup takes 90% of the window. Backup before
+  it: `dait_crm-pre-email-button-mailer-size.dump`. **Your to-do:** the one live template ("DAIT-Holiday-2026-Email_2",
+  uploaded 22 Nov) has no formatting stored, so it shows as text: re-upload the .oft (all 8 in Downloads read as
+  formatted, with their pictures and attachment) and delete the old copy; change "[First name]" to `{first_name}`.
 - **There is no test copy on the server.** Each release was checked on the developer's machine (automatic tests and
   side-by-side screenshots against the prototype) and then put live by hand, only after you said "deploy". How that is
   done, and how to undo it, is in `docs/DEPLOYMENT.md`.
